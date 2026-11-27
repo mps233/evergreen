@@ -33,3 +33,10 @@ activity-settings.json
 research-settings.json
 activity-state.json
 research-state.json
+
+# extraction runtime / generated artifacts
+runtime/
+generated/
+cache/
+backups/
+*.lock

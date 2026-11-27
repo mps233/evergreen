@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "upstream-watch project profile",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["version", "slug", "projectRoot", "runtimeRoot", "git", "herdr", "launchd", "packageManagers", "ecosystems", "targets", "groups", "verify", "policy", "modules"],
+  "properties": {
+    "version": { "const": 1 },
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "displayName": { "type": "string" },
+    "projectRoot": { "type": "string", "pattern": "^/" },
+    "runtimeRoot": { "type": "string", "pattern": "^/" },
+    "git": {
+      "type": "object",
+      "required": ["remote", "baseBranch", "branchPrefix"],
+      "properties": {
+        "remote": { "type": "string" },
+        "baseBranch": { "type": "string" },
+        "branchPrefix": { "type": "string" },
+        "protectedPaths": { "type": "array", "items": { "type": "string" } },
+        "syncLocalMain": { "type": "boolean" },
+        "commitAttribution": { "type": "string" }
+      }
+    },
+    "herdr": {
+      "type": "object",
+      "required": ["workspace", "tabs"],
+      "properties": {
+        "workspace": { "type": "string" },
+        "workspaceCreate": { "type": "boolean" },
+        "tabs": { "type": "object", "additionalProperties": { "type": "string" } },
+        "agentPrefix": { "type": "string" },
+        "applyAgentPrefix": { "type": "string" },
+        "groupDisplayNames": { "type": "object", "additionalProperties": { "type": "string" } },
+        "closeUnusedPanes": { "type": "boolean" }
+      }
+    },
+    "launchd": {
+      "type": "object",
+      "required": ["labelPrefix", "jobs"],
+      "properties": {
+        "labelPrefix": { "type": "string" },
+        "labelSuffixes": { "type": "object", "additionalProperties": { "type": "string" } },
+        "jobs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["enabled"],
+            "properties": { "enabled": { "type": "boolean" } }
+          }
+        }
+      }
+    },
+    "packageManagers": { "type": "object" },
+    "ecosystems": { "type": "object" },
+    "targets": { "type": "object" },
+    "groups": { "type": "object" },
+    "installedSources": { "type": "object" },
+    "verify": {
+      "type": "object",
+      "required": ["merge"],
+      "properties": {
+        "merge": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "profile", "cmd"],
+            "properties": {
+              "name": { "type": "string" },
+              "profile": { "enum": ["local", "net"] },
+              "cmd": { "type": "array", "items": { "type": "string" } },
+              "env": { "type": "object", "additionalProperties": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "required": ["sensitivePaths", "searchRoots"],
+      "properties": {
+        "sensitivePaths": { "type": "array", "items": { "type": "string" } },
+        "searchRoots": { "type": "array", "items": { "type": "string" } },
+        "denyAutoApply": { "type": "array", "items": { "type": "string" } },
+        "visualHold": { "type": "array", "items": { "type": "string" } },
+        "web": { "type": "object" }
+      }
+    },
+    "modules": { "type": "object" },
+    "budgets": { "type": "object" },
+    "notifications": { "type": "object" }
+  }
+}

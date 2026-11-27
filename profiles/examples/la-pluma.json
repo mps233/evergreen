@@ -1,0 +1,570 @@
+{
+  "version": 1,
+  "slug": "la-pluma",
+  "displayName": "La Pluma",
+  "projectRoot": "/Users/miaopasi/La-pluma",
+  "runtimeRoot": "/Users/miaopasi/.local/state/upstream-watch/la-pluma",
+  "git": {
+    "remote": "origin",
+    "baseBranch": "main",
+    "branchPrefix": "upstream-watch/",
+    "protectedPaths": [
+      ".github/",
+      "data/",
+      ".env*",
+      "go/build/",
+      "go/Dockerfile",
+      "docker-compose.yml",
+      "docker-compose.yaml"
+    ],
+    "syncLocalMain": true,
+    "commitAttribution": "Co-Authored-By: Claude Code <noreply@anthropic.com>"
+  },
+  "herdr": {
+    "workspace": "La-pluma",
+    "workspaceCreate": false,
+    "tabs": {
+      "watch": "Upstream Watch",
+      "apply": "Upstream Apply",
+      "activity": "Arknights Activity",
+      "research": "Tech Research"
+    },
+    "agentPrefix": "upstream",
+    "applyAgentPrefix": "apply-sbx4",
+    "groupDisplayNames": {
+      "runtime": "运行时上游巡检",
+      "frontend-ui": "前端 UI 上游巡检",
+      "build-tooling": "构建工具上游巡检",
+      "libs-data": "依赖数据上游巡检"
+    },
+    "closeUnusedPanes": false
+  },
+  "launchd": {
+    "labelPrefix": "com.mps233.upstream-watch.la-pluma",
+    "labelSuffixes": {
+      "watch": "upstream-watch",
+      "apply": "upstream-apply",
+      "activity": "activity-watch",
+      "research": "research-watch",
+      "status": "status-watch"
+    },
+    "jobs": {
+      "watch": {
+        "kind": "calendar",
+        "hour": 9,
+        "minute": 7,
+        "enabled": true
+      },
+      "activity": {
+        "kind": "calendar",
+        "hour": 9,
+        "minute": 37,
+        "enabled": true
+      },
+      "research": {
+        "kind": "calendar",
+        "hour": 10,
+        "minute": 7,
+        "enabled": true
+      },
+      "apply": {
+        "kind": "watchpath",
+        "path": "decisions.md",
+        "throttleSeconds": 60,
+        "enabled": true
+      },
+      "status": {
+        "kind": "interval",
+        "seconds": 21600,
+        "enabled": true
+      }
+    }
+  },
+  "packageManagers": {
+    "npm": {
+      "adapter": "npm",
+      "workdir": "client",
+      "manifest": "client/package.json",
+      "lockfile": "client/package-lock.json",
+      "cacheDir": "{runtime}/cache/npm",
+      "registry": "https://registry.npmjs.org",
+      "installArgs": [
+        "ci",
+        "--ignore-scripts"
+      ],
+      "scripts": [
+        "lint",
+        "type-check",
+        "test",
+        "test:coverage",
+        "build",
+        "format"
+      ],
+      "testEnv": {
+        "NODE_OPTIONS": "--no-experimental-webstorage"
+      }
+    },
+    "go": {
+      "adapter": "go",
+      "workdir": "go",
+      "manifest": "go/go.mod",
+      "cacheDir": "{runtime}/cache/go",
+      "env": {
+        "GOFLAGS": "-buildvcs=false",
+        "GOTOOLCHAIN": "local"
+      }
+    }
+  },
+  "ecosystems": {
+    "npm": {
+      "category": "frontend",
+      "batchKey": "client/package-lock.json"
+    },
+    "registry": {
+      "category": "frontend",
+      "batchKey": "client/package-lock.json"
+    },
+    "go": {
+      "category": "backend",
+      "batchKey": "go/go.sum"
+    },
+    "external": {
+      "category": "runtime",
+      "autoApply": false
+    },
+    "pinned": {
+      "category": "runtime",
+      "autoApply": false
+    }
+  },
+  "targets": {
+    "mygo": {
+      "ecosystem": "go",
+      "package": "github.com/egoist/mygo"
+    },
+    "pion/webrtc": {
+      "ecosystem": "go",
+      "package": "github.com/pion/webrtc/v4"
+    },
+    "webp-go-pure": {
+      "ecosystem": "go",
+      "package": "github.com/SeriousBug/webp-go-pure"
+    },
+    "vite": {
+      "ecosystem": "npm",
+      "package": "vite"
+    },
+    "vitest": {
+      "ecosystem": "npm",
+      "package": "vitest"
+    },
+    "@vitest/coverage-v8": {
+      "ecosystem": "npm",
+      "package": "@vitest/coverage-v8"
+    },
+    "typescript": {
+      "ecosystem": "npm",
+      "package": "typescript"
+    },
+    "typescript-eslint": {
+      "ecosystem": "npm",
+      "package": "typescript-eslint"
+    },
+    "tailwindcss": {
+      "ecosystem": "npm",
+      "package": "tailwindcss"
+    },
+    "react": {
+      "ecosystem": "npm",
+      "package": "react"
+    },
+    "motion": {
+      "ecosystem": "npm",
+      "package": "framer-motion"
+    },
+    "lisse": {
+      "ecosystem": "npm",
+      "package": "@lisse/react"
+    },
+    "zustand": {
+      "ecosystem": "npm",
+      "package": "zustand"
+    },
+    "budoux": {
+      "ecosystem": "npm",
+      "package": "budoux"
+    },
+    "lucide": {
+      "ecosystem": "npm",
+      "package": "lucide-react"
+    },
+    "hugeicons": {
+      "ecosystem": "npm",
+      "package": "@hugeicons/react"
+    },
+    "liquid-glass": {
+      "ecosystem": "npm",
+      "package": "@zakisheriff/liquid-glass",
+      "visual": true
+    },
+    "recharts": {
+      "ecosystem": "npm",
+      "package": "recharts"
+    },
+    "react-virtuoso": {
+      "ecosystem": "npm",
+      "package": "react-virtuoso"
+    },
+    "@hello-pangea/dnd": {
+      "ecosystem": "npm",
+      "package": "@hello-pangea/dnd"
+    },
+    "react-command-palette": {
+      "ecosystem": "npm",
+      "package": "react-command-palette"
+    },
+    "@testing-library/react": {
+      "ecosystem": "npm",
+      "package": "@testing-library/react"
+    },
+    "@testing-library/user-event": {
+      "ecosystem": "npm",
+      "package": "@testing-library/user-event"
+    },
+    "islandcn": {
+      "ecosystem": "registry",
+      "pinned": true,
+      "autoApply": false
+    },
+    "MaaCore": {
+      "ecosystem": "external",
+      "pinned": true,
+      "autoApply": false
+    },
+    "maa-cli": {
+      "ecosystem": "external",
+      "pinned": true,
+      "autoApply": false
+    },
+    "scrcpy": {
+      "ecosystem": "external",
+      "pinned": true,
+      "autoApply": false
+    },
+    "MaaResource": {
+      "ecosystem": "external",
+      "pinned": true,
+      "autoApply": false
+    },
+    "ArknightsGameData": {
+      "ecosystem": "external",
+      "pinned": true,
+      "autoApply": false
+    }
+  },
+  "groups": {
+    "runtime": [
+      "MaaCore",
+      "maa-cli",
+      "scrcpy",
+      "mygo"
+    ],
+    "frontend-ui": [
+      "liquid-glass",
+      "islandcn",
+      "react",
+      "lucide",
+      "recharts",
+      "react-virtuoso",
+      "@hello-pangea/dnd",
+      "react-command-palette"
+    ],
+    "build-tooling": [
+      "vite",
+      "typescript",
+      "typescript-eslint",
+      "vitest",
+      "@vitest/coverage-v8",
+      "tailwindcss",
+      "@testing-library/react",
+      "@testing-library/user-event"
+    ],
+    "libs-data": [
+      "pion/webrtc",
+      "motion",
+      "lisse",
+      "zustand",
+      "budoux",
+      "hugeicons",
+      "webp-go-pure",
+      "MaaResource",
+      "ArknightsGameData"
+    ]
+  },
+  "installedSources": {
+    "npm": {
+      "type": "npm-lockfile",
+      "path": "client/package-lock.json"
+    },
+    "go": {
+      "type": "go-mod",
+      "path": "go/go.mod"
+    },
+    "MaaCore": {
+      "type": "command-regex",
+      "argv": [
+        "maa",
+        "version"
+      ],
+      "match": "MaaCore <version>"
+    },
+    "maa-cli": {
+      "type": "command-regex",
+      "argv": [
+        "maa",
+        "version"
+      ],
+      "match": "maa-cli <version>"
+    },
+    "scrcpy": {
+      "type": "file-regex",
+      "path": "go/internal/infra/scrcpy/session.go",
+      "match": "defaultServerVersion = <version>"
+    },
+    "islandcn": {
+      "type": "static",
+      "value": "vendored"
+    },
+    "MaaResource": {
+      "type": "static",
+      "value": "hot-update"
+    },
+    "ArknightsGameData": {
+      "type": "static",
+      "value": "unpinned"
+    }
+  },
+  "verify": {
+    "merge": [
+      {
+        "name": "go mod download",
+        "profile": "net",
+        "cmd": [
+          "go",
+          "-C",
+          "go",
+          "mod",
+          "download"
+        ]
+      },
+      {
+        "name": "npm ci",
+        "profile": "net",
+        "cmd": [
+          "npm",
+          "ci",
+          "--prefix",
+          "client",
+          "--cache",
+          "{worktree}/.npm-cache",
+          "--ignore-scripts"
+        ]
+      },
+      {
+        "name": "go build",
+        "profile": "local",
+        "cmd": [
+          "go",
+          "-C",
+          "go",
+          "build",
+          "./..."
+        ]
+      },
+      {
+        "name": "go test",
+        "profile": "local",
+        "cmd": [
+          "go",
+          "-C",
+          "go",
+          "test",
+          "./..."
+        ]
+      },
+      {
+        "name": "go vet",
+        "profile": "local",
+        "cmd": [
+          "go",
+          "-C",
+          "go",
+          "vet",
+          "./..."
+        ]
+      },
+      {
+        "name": "lint",
+        "profile": "local",
+        "cmd": [
+          "npm",
+          "run",
+          "lint",
+          "--prefix",
+          "client"
+        ]
+      },
+      {
+        "name": "type-check",
+        "profile": "local",
+        "cmd": [
+          "npm",
+          "run",
+          "type-check",
+          "--prefix",
+          "client"
+        ]
+      },
+      {
+        "name": "test",
+        "profile": "local",
+        "cmd": [
+          "npm",
+          "run",
+          "test",
+          "--prefix",
+          "client"
+        ],
+        "env": {
+          "NODE_OPTIONS": "--no-experimental-webstorage"
+        }
+      },
+      {
+        "name": "build",
+        "profile": "local",
+        "cmd": [
+          "npm",
+          "run",
+          "build",
+          "--prefix",
+          "client"
+        ]
+      }
+    ]
+  },
+  "policy": {
+    "sensitivePaths": [
+      "data/",
+      "secret.key",
+      ".env*"
+    ],
+    "searchRoots": [
+      "client",
+      "go",
+      "docs"
+    ],
+    "denyAutoApply": [
+      "scrcpy",
+      "MaaCore",
+      "maa-cli",
+      "MaaResource",
+      "ArknightsGameData",
+      "islandcn"
+    ],
+    "visualHold": [
+      "liquid-glass",
+      "islandcn",
+      "tailwindcss",
+      "lucide"
+    ],
+    "web": {
+      "activityHosts": [
+        "ak.hypergryph.com",
+        "www.ak.hypergryph.com",
+        "prts.wiki",
+        "www.prts.wiki"
+      ],
+      "researchHosts": [
+        "github.com",
+        "raw.githubusercontent.com",
+        "www.npmjs.com",
+        "registry.npmjs.org",
+        "pkg.go.dev",
+        "proxy.golang.org",
+        "maa.plus",
+        "docs.maa.plus"
+      ]
+    }
+  },
+  "modules": {
+    "watch": {
+      "enabled": true,
+      "maxParallel": 4,
+      "prompt": "prompts/watch.md",
+      "appendPrompt": "profiles/la-pluma/prompts/watch.append.md"
+    },
+    "apply": {
+      "enabled": true,
+      "maxParallel": 2,
+      "prompt": "prompts/apply.md",
+      "appendPrompt": "profiles/la-pluma/prompts/apply.append.md"
+    },
+    "merge": {
+      "enabled": true,
+      "preMergeBuild": null
+    },
+    "activity": {
+      "enabled": true,
+      "prompt": "prompts/activity.md",
+      "appendPrompt": "profiles/la-pluma/prompts/activity.append.md",
+      "state": "activity-state.json"
+    },
+    "research": {
+      "enabled": true,
+      "focuses": [
+        "frontend",
+        "backend-maa",
+        "tooling-security"
+      ],
+      "prompt": "prompts/research.md",
+      "appendPrompt": "profiles/la-pluma/prompts/research.append.md",
+      "state": "research-state.json"
+    },
+    "statusWatch": {
+      "enabled": true
+    },
+    "gc": {
+      "enabled": true,
+      "days": 1
+    },
+    "rollback": {
+      "enabled": true
+    }
+  },
+  "budgets": {
+    "watch": {
+      "maxTurns": 45,
+      "maxBudgetUsd": 1.5
+    },
+    "apply": {
+      "maxTurns": 150,
+      "maxBudgetUsd": 6
+    },
+    "activity": {
+      "maxTurns": 80,
+      "maxBudgetUsd": 2
+    },
+    "research": {
+      "maxTurns": 60,
+      "maxBudgetUsd": 2
+    }
+  },
+  "notifications": {
+    "titlePrefix": "La Pluma",
+    "channels": [
+      "herdr",
+      "osascript",
+      "terminal-notifier"
+    ]
+  }
+}

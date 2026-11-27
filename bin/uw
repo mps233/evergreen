@@ -1,0 +1,109 @@
+#!/opt/homebrew/bin/bash
+# Minimal standalone-tool dispatcher. The full subcommands are ported in later
+# phases; this scaffold provides profile resolution and diagnostics.
+
+set -euo pipefail
+
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+
+usage() {
+  cat <<'EOF'
+用法: uw [--project <slug>|--config <project.json>] <command>
+
+命令:
+  config show       打印当前 profile 与解析后的路径
+  config paths      只打印解析后的路径
+  doctor            检查 profile、项目、工具链与沙箱前置条件
+  version           打印工具版本
+  help              显示本帮助
+
+尚未移植: init / render / run / launchd / status / pending / decide / migrate-runtime。
+EOF
+}
+
+PROJECT=""
+PROFILE=""
+ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -p|--project)
+      PROJECT="${2:?--project requires a slug}"; shift 2 ;;
+    --config)
+      PROFILE="${2:?--config requires a path}"; shift 2 ;;
+    -h|--help)
+      usage; exit 0 ;;
+    --)
+      shift; ARGS+=("$@"); break ;;
+    *)
+      ARGS+=("$1"); shift ;;
+  esac
+done
+if [[ ${#ARGS[@]} -eq 0 ]]; then usage; exit 2; fi
+[[ -n "$PROJECT" ]] && export UPSTREAM_WATCH_PROJECT="$PROJECT"
+[[ -n "$PROFILE" ]] && export UPSTREAM_WATCH_PROFILE="$PROFILE"
+
+uw_load_profile
+
+CMD="${ARGS[0]}"
+case "$CMD" in
+  config)
+    SUB="${ARGS[1]:-show}"
+    case "$SUB" in
+      show)
+        printf 'profile: %s\n' "$UW_PROFILE_JSON"
+        printf 'slug:    %s\n' "$UW_SLUG"
+        printf 'project: %s\n' "$UW_PROJECT_ROOT"
+        printf 'runtime: %s\n' "$UW_RUNTIME_ROOT"
+        jq . "$UW_PROFILE_JSON"
+        ;;
+      paths)
+        printf 'TOOL_ROOT=%s\n' "$TOOL_ROOT"
+        printf 'PROFILE_JSON=%s\n' "$UW_PROFILE_JSON"
+        printf 'PROJECT_ROOT=%s\n' "$UW_PROJECT_ROOT"
+        printf 'RUNTIME_ROOT=%s\n' "$UW_RUNTIME_ROOT"
+        printf 'REPORTS=%s\n' "$UW_REPORTS"
+        printf 'LOGS=%s\n' "$UW_LOGS"
+        printf 'STATE=%s\n' "$UW_STATE"
+        printf 'DECISIONS=%s\n' "$UW_DECISIONS"
+        printf 'WORKTREES=%s\n' "$UW_WORKTREES"
+        printf 'MERGE_WT=%s\n' "$UW_MERGE_WT"
+        printf 'CACHE=%s\n' "$UW_CACHE"
+        printf 'GENERATED=%s\n' "$UW_GENERATED"
+        ;;
+      *)
+        uw_fail "unknown config subcommand: $SUB"
+        ;;
+    esac
+    ;;
+  doctor)
+    fail=0
+    warn=0
+    ok()   { printf 'OK    %s\n' "$*"; }
+    note() { printf 'WARN  %s\n' "$*"; warn=$((warn + 1)); }
+    bad()  { printf 'FAIL  %s\n' "$*"; fail=$((fail + 1)); }
+
+    ok "profile $UW_PROFILE_JSON ($UW_SLUG)"
+    [[ -d "$UW_PROJECT_ROOT/.git" || -f "$UW_PROJECT_ROOT/.git" ]] && ok "git repo $UW_PROJECT_ROOT" || bad "not a git repo: $UW_PROJECT_ROOT"
+    git -C "$UW_PROJECT_ROOT" rev-parse --verify HEAD >/dev/null 2>&1 && ok "git HEAD readable" || bad "git HEAD unreadable"
+    [[ -x /opt/homebrew/bin/bash ]] && ok "bash $BASH_VERSION" || bad "missing /opt/homebrew/bin/bash"
+    command -v jq >/dev/null && ok "jq $(jq --version)" || bad "missing jq"
+    command -v node >/dev/null && ok "node $(node --version)" || bad "missing node"
+    command -v git >/dev/null && ok "git $(git --version)" || bad "missing git"
+    [[ -x /usr/bin/sandbox-exec ]] && ok "sandbox-exec available" || bad "missing sandbox-exec"
+    command -v herdr >/dev/null && ok "herdr available" || note "herdr not found (watch/apply will fail)"
+    [[ "$UW_RUNTIME_ROOT" = "$UW_PROJECT_ROOT"/* ]] && note "runtimeRoot is inside the project; a standalone install should use ~/.local/state/upstream-watch/$UW_SLUG" || ok "runtime outside project"
+    [[ -d "$UW_RUNTIME_ROOT" ]] && ok "runtime exists: $UW_RUNTIME_ROOT" || note "runtime not created yet: $UW_RUNTIME_ROOT"
+    [[ $fail -eq 0 ]] && exit 0 || exit 1
+    ;;
+  version)
+    printf 'upstream-watch scaffold 0.1.0 (phase 2)\n'
+    ;;
+  help|-h|--help)
+    usage
+    ;;
+  *)
+    uw_fail "unknown command: $CMD (try: uw help)"
+    ;;
+esac
