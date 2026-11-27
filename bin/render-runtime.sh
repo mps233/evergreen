@@ -71,7 +71,7 @@ render_settings() {
         --arg guard "$TOOL_ROOT/hooks/run-guard.sh" \
         --arg project "$UW_SLUG" \
     '{
-      env: { CLAUDE_CODE_SHELL_PREFIX: $prefix, UW_PROJECT: $project },
+      env: { CLAUDE_CODE_SHELL_PREFIX: $prefix, UW_PROJECT: $project, UPSTREAM_WATCH_PROJECT: $project },
       hooks: {
         PreToolUse: [{
           matcher: "*",
@@ -85,7 +85,7 @@ render_settings() {
   local wout="$SETTINGS_DIR/claude-settings.json"
   jq -n --arg guard "$TOOL_ROOT/hooks/run-guard.sh" --arg project "$UW_SLUG" \
     '{
-      env: { UW_PROJECT: $project },
+      env: { UW_PROJECT: $project, UPSTREAM_WATCH_PROJECT: $project },
       hooks: {
         PreToolUse: [{
           matcher: "*",
@@ -99,7 +99,7 @@ render_settings() {
   for pair in "activity-guard.cjs:activity-settings.json" "research-guard.cjs:research-settings.json"; do
     local guard="${pair%%:*}" name="${pair##*:}"
     jq -n --arg g "$guard" --arg root "$TOOL_ROOT" --arg project "$UW_SLUG" \
-      '{env:{UW_PROJECT:$project},hooks:{PreToolUse:[{matcher:"*",hooks:[{type:"command",command:("/bin/sh " + $root + "/hooks/run-guard.sh " + $g),timeout:15}]}]}}' \
+      '{env:{UW_PROJECT:$project,UPSTREAM_WATCH_PROJECT:$project},hooks:{PreToolUse:[{matcher:"*",hooks:[{type:"command",command:("/bin/sh " + $root + "/hooks/run-guard.sh " + $g),timeout:15}]}]}}' \
       > "$SETTINGS_DIR/$name.tmp"
     mv "$SETTINGS_DIR/$name.tmp" "$SETTINGS_DIR/$name"; chmod 600 "$SETTINGS_DIR/$name"
     echo "rendered settings/$name"

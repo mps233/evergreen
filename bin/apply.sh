@@ -210,7 +210,7 @@ if [[ -z "$TAB_ID" ]]; then
     log "DRY: 会创建 tab $APPLY_TAB"
     TAB_ID="DRY"
   else
-    TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" --label "$APPLY_TAB" --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --no-focus)"
+    TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" --label "$APPLY_TAB" --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --no-focus)"
     TAB_ID="$(printf '%s' "$TAB_JSON" | jq -r '.result.tab.tab_id')"
   fi
 fi
@@ -238,7 +238,7 @@ for idx in "${!BATCHES[@]}"; do
       for attempt in 1 2 3; do
         # 只启动带 CLAUDE_CODE_SHELL_PREFIX 的新 pane；不要复用旧的无 env pane。
         SPLIT_JSON="$(herdr pane split "$BASE_PANE" --direction down --cwd "$ROOT" \
-          --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --no-focus 2>/dev/null || true)"
+          --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UW_APPLY_WORKTREE=$WT" --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --no-focus 2>/dev/null || true)"
         NEW_PANE="$(printf '%s' "$SPLIT_JSON" | jq -r '.result.pane.pane_id // empty' 2>/dev/null || true)"
         if [[ -n "$NEW_PANE" ]]; then
           if herdr agent start "$AGENT" --kind claude --pane "$NEW_PANE" --timeout 300000 -- \
