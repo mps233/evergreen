@@ -22,6 +22,10 @@ log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 
 DRY=0
 [[ "${1:-}" == "--dry-run" ]] && DRY=1
+if [[ "$(uw_cfg 'if .modules.statusWatch.enabled == null then true else .modules.statusWatch.enabled end')" != "true" ]]; then
+  log "profile 中 modules.statusWatch.enabled=false，退出"
+  exit 0
+fi
 
 if ! mkdir "$LOCK" 2>/dev/null; then
   log "已有 status-watch 在运行，退出"
