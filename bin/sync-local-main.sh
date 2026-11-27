@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Fast-forward the checked-out main worktree to origin/main after a watch/merge.
 # Never resets or stashes: if local uncommitted changes overlap the incoming
 # commit, git refuses and we leave the checkout untouched.

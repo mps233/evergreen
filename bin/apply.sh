@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # 上游巡检 · 实施阶段（并行）：对 decisions.md 里标记 apply 的每个 target
 # 开一个独立 worktree + agent，改完跑验证、提交、推送到 upstream-watch/<target>。
 set -euo pipefail

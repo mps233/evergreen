@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # 明日方舟活动监测：独立的本地工作流，只读上游数据并出报告。
 # 不修改代码，不触发 MAA/ADB/scrcpy，不进 La Pluma 产品。
 set -euo pipefail

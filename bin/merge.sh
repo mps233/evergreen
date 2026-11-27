@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # 合并阶段：把本轮 apply 产生的 upstream-watch/<target> 分支合并到 main。
 # 在专用 merge worktree 里合并与验证，完全不碰主工作区；全部通过才推 main。
 #

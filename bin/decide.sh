@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Human decision entry point. Only a human (or a trusted scheduler) writes decisions.md.
 #
 # Usage:

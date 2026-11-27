@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Show what actually needs a human: pending review items, queued applies,
 # stale apply decisions and branches that are not on main yet.
 # Read-only. Safe to run at any time.
@@ -23,7 +23,7 @@ show_review() {
   grep -qF "${target}|${version}" "$seen" 2>/dev/null && return 0
   printf '%s|%s\n' "$target" "$version" >> "$seen"
   printf '  - %s %s\n' "$target" "$version"
-  printf '    bash %s/bin/decide.sh %s %s Y "同意"\n' "$WATCH_DIR" "$target" "$version"
+  printf '    bash %s/bin/decide.sh %s %s Y "同意"\n' "$UW_TOOL_ROOT" "$target" "$version"
   review_count=$((review_count + 1))
 }
 
@@ -51,7 +51,7 @@ while IFS=$'\t' read -r target version action date; do
   eco="$(target_ecosystem "$target")"
   if is_deny_target "$target" || [[ "$eco" == "external" ]]; then
     printf '  - %s %s  （manual：pinned/external，不走自动 apply）\n' "$target" "$version"
-    printf '    bash %s/bin/decide.sh %s %s manual "已人工处理"\n' "$WATCH_DIR" "$target" "$version"
+    printf '    bash %s/bin/decide.sh %s %s manual "已人工处理"\n' "$UW_TOOL_ROOT" "$target" "$version"
   elif record_status "$target" "$version"; then
     printf '  - %s %s  （陈旧：已实施，decisions 行未回写 done）\n' "$target" "$version"
   else

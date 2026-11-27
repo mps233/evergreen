@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Clean stale decisions: if a target's latest decision is done/ignore/watch/manual,
 # older `| apply |` lines for that target are marked `| superseded |`.
 # Default is dry-run; pass --apply to write decisions.md.

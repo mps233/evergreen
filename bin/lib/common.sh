@@ -1,20 +1,29 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Shared read-only helpers for status / pending / decide.
 # Sourced, not executed. Does not change the caller's shell options.
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
-REPORTS="${UPSTREAM_REPORTS_DIR:-$WATCH_DIR/reports}"
-STATE="$WATCH_DIR/state.json"
-DECISIONS="${UPSTREAM_DECISIONS_FILE:-$WATCH_DIR/decisions.md}"
+# Resolve the active project profile. The caller may pre-set UW_* (tests) or
+# UPSTREAM_WATCH_PROJECT / UPSTREAM_WATCH_PROFILE.
+if [[ -z "${UW_PROFILE_JSON:-}" ]]; then
+  # shellcheck source=context.sh
+  source "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/context.sh"
+  uw_load_profile
+fi
+uw_ensure_runtime
+
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+REPORTS="${UPSTREAM_REPORTS_DIR:-$UW_REPORTS}"
+STATE="$UW_STATE"
+DECISIONS="${UPSTREAM_DECISIONS_FILE:-$UW_DECISIONS}"
 PROPOSAL_DIR="${UPSTREAM_PROPOSAL_DIR:-$REPORTS}"
-TARGETS="$WATCH_DIR/targets.json"
-GROUPS_FILE="$WATCH_DIR/groups.json"
-VISUAL_FILE="$WATCH_DIR/visual-hold.json"
+TARGETS="$UW_RUNTIME_ROOT/targets.json"
+GROUPS_FILE="$UW_RUNTIME_ROOT/groups.json"
+VISUAL_FILE="$UW_RUNTIME_ROOT/visual-hold.json"
 TODAY="$(date +%F)"
 
-# Keep in sync with classify.sh / apply.sh.
-DENY_TARGETS=(scrcpy MaaCore maa-cli MaaResource ArknightsGameData islandcn)
+# Keep in sync with classify.sh / apply.sh; profile-driven deny list.
+mapfile -t DENY_TARGETS < <(jq -r '.policy.denyAutoApply[]?' "$UW_PROFILE_JSON" 2>/dev/null)
 
 target_ecosystem() {
   jq -r --arg t "$1" '.[$t].ecosystem // "unknown"' "$TARGETS" 2>/dev/null

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # 技术研究探索：独立的本地工作流，主动发现可接入的新技术，只出提案。
 # 不修改代码、不安装依赖、不触发实施/合并。
 set -euo pipefail

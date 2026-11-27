@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Roll back a commit on main in a dedicated worktree, validate it, then optionally push.
 #
 # Usage:

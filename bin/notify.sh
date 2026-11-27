@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Notification helper: try herdr, then fall back to macOS notifications.
 # Usage: notify.sh "Title" --body "Body" [--sound request] [--dry-run]
 # Exit 0 if at least one channel accepted it, 1 otherwise.

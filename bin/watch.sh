@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # 上游巡检 · 并行版：按 groups.json 把 watchlist 拆给多个 agent 并行跑，最后合并报告。
 # launchd 每天 09:07 调用；也可手动运行。
 set -euo pipefail

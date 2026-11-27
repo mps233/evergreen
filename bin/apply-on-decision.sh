@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # decisions.md 变更触发器：用户（或巡检 agent）写入 apply 行后，
 # debounce 到文件稳定，再加锁执行 apply.sh，成功后执行 merge.sh。
 # launchd 由 bin/com.mps233.lapluma.upstream-apply.plist 的 WatchPaths 调用。

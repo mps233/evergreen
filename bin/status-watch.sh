@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Scheduled health check: run status.sh, summarize pending items, and notify on
 # changes/failures. Deduplicates by digest so the same pending item does not
 # ping every 6 hours; sends a reminder at most once per day.

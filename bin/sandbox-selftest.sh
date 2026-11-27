@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Profile and wrapper regression tests for the P0 sandbox.
 # Read-only to the repo; scratch files live under /private/tmp and are removed.
 

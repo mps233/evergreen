@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # One-screen health/status for the upstream-watch pipeline.
 # Read-only. Exit 0 = OK, 1 = warnings, 2 = failures.
 
@@ -15,7 +15,7 @@ info() { printf 'INFO   %s\n' "$1"; }
 warn() { printf 'WARN   %s\n' "$1"; WARNINGS=$((WARNINGS + 1)); }
 fail() { printf 'FAIL   %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
 
-printf 'La Pluma 上游维护状态  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')"
+printf '%s 上游维护状态  %s\n' "$(uw_cfg .displayName 2>/dev/null || echo upstream-watch)" "$(date '+%Y-%m-%d %H:%M:%S')"
 printf '%s\n' '────────────────────────────────────────────────────────────'
 
 if ! jq -e . "$STATE" >/dev/null 2>&1; then
@@ -189,50 +189,45 @@ else
 fi
 
 # --- sandbox ----------------------------------------------------------------
-SANDBOX_PREFIX="$WATCH_DIR/bin/sandbox-prefix.sh"
+SBX_DIR="$UW_RUNTIME_ROOT/generated/sandbox"
+SBX_PREFIX="$SBX_DIR/sandbox-prefix.sh"
+SBX_RUN="$SBX_DIR/sandbox-run.sh"
 SANDBOX_OK=1
 [[ -x /usr/bin/sandbox-exec ]] || SANDBOX_OK=0
-[[ -x "$SANDBOX_PREFIX" ]] || SANDBOX_OK=0
-[[ -x "$WATCH_DIR/bin/sandbox-run.sh" ]] || SANDBOX_OK=0
+[[ -x "$SBX_PREFIX" ]] || SANDBOX_OK=0
+[[ -x "$SBX_RUN" ]] || SANDBOX_OK=0
 for _p in local net git-local git-net; do
-  [[ -r "$WATCH_DIR/bin/upstream-watch-$_p.sb" ]] || SANDBOX_OK=0
+  [[ -r "$SBX_DIR/upstream-watch-$_p.sb" ]] || SANDBOX_OK=0
 done
-jq -e --arg p "$SANDBOX_PREFIX" '.env.CLAUDE_CODE_SHELL_PREFIX == $p' "$WATCH_DIR/apply-settings.json" >/dev/null 2>&1 || SANDBOX_OK=0
 if (( SANDBOX_OK )); then
-  if "$SANDBOX_PREFIX" /usr/bin/true >/dev/null 2>&1; then
+  if "$SBX_PREFIX" /usr/bin/true >/dev/null 2>&1; then
     ok '沙箱：sandbox-exec + 4 profiles + prefix 可用'
   else
     fail '沙箱 preflight 失败：apply/merge 会 fail closed'
   fi
 else
-  fail '沙箱文件缺失：apply/merge 会 fail closed'
+  info '沙箱：generated artifacts 未渲染（Phase 3）'
 fi
 
 # --- schedule ---------------------------------------------------------------
 printf '计划   '
-for spec in '巡检|upstream-watch' '活动|activity-watch' '研究|research-watch' '实施触发|upstream-apply'; do
-  label="${spec%%|*}"
-  key="${spec##*|}"
-  plist="$WATCH_DIR/bin/com.mps233.lapluma.$key.plist"
-  [[ -f "$plist" ]] || continue
-  H="$(plutil -extract StartCalendarInterval.Hour raw -o - "$plist" 2>/dev/null || true)"
-  M="$(plutil -extract StartCalendarInterval.Minute raw -o - "$plist" 2>/dev/null || true)"
-  if [[ -n "$H" && -n "$M" ]]; then
-    printf '%s %02d:%02d  ' "$label" "$H" "$M"
-  elif grep -q '<key>WatchPaths</key>' "$plist" 2>/dev/null; then
-    printf '%s decisions 变化时  ' "$label"
-  fi
-done
-printf '\n'
-if launchctl list 2>/dev/null | grep 'com.mps233.lapluma' >/dev/null; then
-  info 'launchd：已加载'
+ENABLED_JOBS="$(jq -r '.launchd.jobs | to_entries[] | select(.value.enabled) | .key' "$UW_PROFILE_JSON" 2>/dev/null | tr '\n' ' ')"
+if [[ -z "$ENABLED_JOBS" ]]; then
+  printf '全部 disabled（%s）\n' "$UW_SLUG"
+  info 'launchd：profile 中所有 job 均未启用'
 else
-  warn 'launchd：没有找到 com.mps233.lapluma.* 任务'
+  printf '%s\n' "$ENABLED_JOBS"
+  LABEL_PREFIX="$(uw_cfg .launchd.labelPrefix)"
+  if launchctl list 2>/dev/null | grep -q "$LABEL_PREFIX"; then
+    info "launchd：已加载（$LABEL_PREFIX.*）"
+  else
+    warn "launchd：没有找到 $LABEL_PREFIX.* 任务"
+  fi
 fi
 
 # --- pending ----------------------------------------------------------------
 printf '\n待办\n'
-PENDING_OUT="$(bash "$WATCH_DIR/bin/pending.sh" 2>/dev/null)"
+PENDING_OUT="$(bash "$UW_TOOL_ROOT/bin/pending.sh" 2>/dev/null)"
 if [[ -n "$PENDING_OUT" ]]; then
   printf '%s\n' "$PENDING_OUT"
 else

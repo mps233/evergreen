@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # 自动维护分类：报告里标了 `| apply |` 的条目视为日常维护，
 # 直接写入 decisions.md 的 apply 行，不需要人工裁决。
 #

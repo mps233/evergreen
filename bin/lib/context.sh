@@ -94,6 +94,14 @@ uw_ensure_runtime() {
   mkdir -p "$UW_RUNTIME_ROOT" "$UW_REPORTS" "$UW_LOGS" "$UW_PARTIALS" \
     "$UW_WORKTREES" "$UW_CACHE" "$UW_GENERATED" "$UW_LOCKS"
   chmod 700 "$UW_RUNTIME_ROOT" 2>/dev/null || true
+  # Derived read-only config files consumed by the existing helper parsers.
+  jq '.targets' "$UW_PROFILE_JSON" > "$UW_RUNTIME_ROOT/targets.json.tmp" \
+    && mv "$UW_RUNTIME_ROOT/targets.json.tmp" "$UW_RUNTIME_ROOT/targets.json"
+  jq '.groups' "$UW_PROFILE_JSON" > "$UW_RUNTIME_ROOT/groups.json.tmp" \
+    && mv "$UW_RUNTIME_ROOT/groups.json.tmp" "$UW_RUNTIME_ROOT/groups.json"
+  jq '.policy.visualHold // []' "$UW_PROFILE_JSON" > "$UW_RUNTIME_ROOT/visual-hold.json.tmp" \
+    && mv "$UW_RUNTIME_ROOT/visual-hold.json.tmp" "$UW_RUNTIME_ROOT/visual-hold.json"
+  chmod 600 "$UW_RUNTIME_ROOT/targets.json" "$UW_RUNTIME_ROOT/groups.json" "$UW_RUNTIME_ROOT/visual-hold.json" 2>/dev/null || true
 }
 
 uw_project_git() {

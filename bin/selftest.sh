@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Regression tests for the operator interface (decide / pending / clean / visual / notify).
 # Runs entirely in a temp directory; never touches the real decisions.md.
 # Usage: bash bin/selftest.sh

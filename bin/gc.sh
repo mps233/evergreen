@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # Garbage-collect merged apply worktrees, local merged branches, old logs and
 # the reusable merge-worktree caches. Default is dry-run; --apply performs it.
 #
@@ -25,6 +25,10 @@ log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 DAYS=1
 LOG_DAYS=14
 APPLY=0
+if [[ "$(uw_cfg '.modules.gc.enabled // true')" != "true" ]]; then
+  log "profile 中 modules.gc.enabled=false，退出"
+  exit 0
+fi
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --apply) APPLY=1; shift ;;
@@ -152,6 +156,6 @@ fi
 log "=== GC 完成：worktrees ${BEFORE_MB}MB → ${AFTER_MB}MB，移除 ${REMOVED} 个，保留 ${KEPT} 个；约释放 ${FREED}MB ==="
 
 if (( APPLY )) && (( FREED > 1024 )); then
-  bash "$WATCH_DIR/bin/notify.sh" "上游 GC 释放空间 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游 GC 释放空间 ${TODAY}" \
     --body "worktrees ${BEFORE_MB}MB → ${AFTER_MB}MB，约 ${FREED}MB" --sound none || true
 fi

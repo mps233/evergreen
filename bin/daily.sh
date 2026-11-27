@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/opt/homebrew/bin/bash
 # 每日流水线：巡检 → 自动分类 → 实施已有裁决 → 合并 main。
 # launchd 每天 09:07 调用。
 #
