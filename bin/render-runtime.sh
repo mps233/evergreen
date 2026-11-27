@@ -1,0 +1,140 @@
+#!/opt/homebrew/bin/bash
+# Render per-project runtime artifacts from the active profile and the tool's
+# templates: sandbox profiles, the shell-prefix/run wrappers, agent settings,
+# and launchd plists. Output is deterministic and idempotent.
+
+set -euo pipefail
+
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+uw_ensure_runtime
+
+GEN="$UW_GENERATED"
+SBX="$GEN/sandbox"
+SETTINGS_DIR="$GEN/settings"
+PLIST_DIR="$GEN/launchd"
+mkdir -p "$SBX" "$SETTINGS_DIR" "$PLIST_DIR"
+chmod 700 "$GEN" "$SBX" "$SETTINGS_DIR" "$PLIST_DIR" 2>/dev/null || true
+
+HOME_DIR="${HOME}"
+PROJECT_ESC="$(printf '%s' "$UW_PROJECT_ROOT" | sed -e 's/[][\\.^$*+?(){}|]/\\&/g')"
+
+render_sb() {
+  local name="$1" src="$TOOL_ROOT/sandbox/$1.sb.tmpl" out="$SBX/upstream-watch-$1.sb"
+  [[ -f "$src" ]] || { echo "render: missing template $src" >&2; exit 1; }
+  sed -e "s|@@PROJECT@@|$UW_PROJECT_ROOT|g" \
+      -e "s|@@PROJECT_ESC@@|$PROJECT_ESC|g" \
+      -e "s|@@HOME@@|$HOME_DIR|g" \
+      -e "s|@@RUNTIME@@|$UW_RUNTIME_ROOT|g" \
+      "$src" > "$out.tmp"
+  mv "$out.tmp" "$out"
+  chmod 600 "$out"
+  echo "rendered sandbox/$name.sb"
+}
+
+for p in local net git-local git-net; do render_sb "$p"; done
+
+render_prefix() {
+  local out="$SBX/sandbox-prefix.sh"
+  sed -e "s|@@TOOL_ROOT@@|$TOOL_ROOT|g" \
+      -e "s|@@RUNTIME@@|$UW_RUNTIME_ROOT|g" \
+      -e "s|@@TMPBASE@@|/private/tmp/upstream-watch-$UW_SLUG|g" \
+      -e "s|@@SLUG@@|$UW_SLUG|g" \
+      -e "s|@@GIT_DIR@@|$UW_PROJECT_ROOT/.git|g" \
+      "$TOOL_ROOT/templates/sandbox-prefix.sh.tmpl" > "$out.tmp"
+  mv "$out.tmp" "$out"
+  chmod 500 "$out"
+  echo "rendered sandbox/sandbox-prefix.sh"
+}
+
+render_run() {
+  local out="$SBX/sandbox-run.sh"
+  sed -e "s|@@TOOL_ROOT@@|$TOOL_ROOT|g" \
+      -e "s|@@RUNTIME@@|$UW_RUNTIME_ROOT|g" \
+      -e "s|@@TMPBASE@@|/private/tmp/upstream-watch-$UW_SLUG|g" \
+      -e "s|@@SLUG@@|$UW_SLUG|g" \
+      -e "s|@@GIT_DIR@@|$UW_PROJECT_ROOT/.git|g" \
+      "$TOOL_ROOT/templates/sandbox-run.sh.tmpl" > "$out.tmp"
+  mv "$out.tmp" "$out"
+  chmod 500 "$out"
+  echo "rendered sandbox/sandbox-run.sh"
+}
+
+render_prefix
+render_run
+
+render_settings() {
+  local out="$SETTINGS_DIR/apply-settings.json"
+  jq -n --arg prefix "$SBX/sandbox-prefix.sh" \
+        --arg guard "$TOOL_ROOT/hooks/run-guard.sh" \
+        --arg project "$UW_SLUG" \
+    '{
+      env: { CLAUDE_CODE_SHELL_PREFIX: $prefix, UW_PROJECT: $project },
+      hooks: {
+        PreToolUse: [{
+          matcher: "*",
+          hooks: [{ type: "command", command: ("/bin/sh " + $guard + " apply-guard.cjs"), timeout: 15 }]
+        }]
+      }
+    }' > "$out.tmp"
+  mv "$out.tmp" "$out"; chmod 600 "$out"
+  echo "rendered settings/apply-settings.json"
+
+  local wout="$SETTINGS_DIR/claude-settings.json"
+  jq -n --arg guard "$TOOL_ROOT/hooks/run-guard.sh" --arg project "$UW_SLUG" \
+    '{
+      env: { UW_PROJECT: $project },
+      hooks: {
+        PreToolUse: [{
+          matcher: "*",
+          hooks: [{ type: "command", command: ("/bin/sh " + $guard + " guard.cjs"), timeout: 15 }]
+        }]
+      }
+    }' > "$wout.tmp"
+  mv "$wout.tmp" "$wout"; chmod 600 "$wout"
+  echo "rendered settings/claude-settings.json"
+
+  local mout="$SETTINGS_DIR/apply-mcp.json"
+  printf '{\n  "mcpServers": {}\n}\n' > "$mout"; chmod 600 "$mout"
+  echo "rendered settings/apply-mcp.json"
+}
+
+render_settings
+
+render_plists() {
+  local job enabled
+  for job in watch apply activity research status; do
+    enabled="$(jq -r --arg j "$job" '.launchd.jobs[$j].enabled // false' "$UW_PROFILE_JSON")"
+    [[ "$enabled" == "true" ]] || { echo "skip launchd/$job (disabled)"; continue; }
+    local suffix label script
+    suffix="$(jq -r --arg j "$job" '.launchd.labelSuffixes[$j] // $j' "$UW_PROFILE_JSON")"
+    label="$(jq -r --arg s "$suffix" '.launchd.labelPrefix + "." + $s' "$UW_PROFILE_JSON")"
+    case "$job" in
+      watch)    script="bin/watch.sh" ;;
+      apply)    script="bin/apply-on-decision.sh" ;;
+      activity) script="bin/activity-watch.sh" ;;
+      research) script="bin/research-watch.sh" ;;
+      status)   script="bin/status-watch.sh" ;;
+    esac
+    local out="$PLIST_DIR/$label.plist"
+    UW_LABEL="$label" UW_SCRIPT="$TOOL_ROOT/$script" UW_JOB="$job" \
+      python3 "$TOOL_ROOT/bin/render-plist.py" "$UW_PROFILE_JSON" > "$out.tmp"
+    mv "$out.tmp" "$out"; chmod 600 "$out"
+    plutil -lint "$out" >/dev/null || { echo "render: invalid plist $out" >&2; exit 1; }
+    echo "rendered launchd/$label.plist"
+  done
+}
+
+render_plists
+
+jq -n --arg slug "$UW_SLUG" \
+      --arg profile "$UW_PROFILE_JSON" \
+      --arg project "$UW_PROJECT_ROOT" \
+      --arg runtime "$UW_RUNTIME_ROOT" \
+      --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{slug:$slug, profile:$profile, projectRoot:$project, runtimeRoot:$runtime, renderedAt:$at}' \
+  > "$GEN/manifest.json"
+chmod 600 "$GEN/manifest.json"
+echo "rendered manifest.json"

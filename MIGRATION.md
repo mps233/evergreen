@@ -26,7 +26,10 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
   - [x] 2b containment: apply runs are bound to one worktree (`UW_APPLY_WORKTREE`, fail closed), pathspec magic/globs rejected, `.git`/`.claude` writes denied, relative git tokens resolved against the project root.
   - [x] 2b entry scripts: apply/merge/daily/apply-on-decision/rollback/watch/activity/research/sync-local-main/sync-installed now source `bin/lib/context.sh` or `common.sh`; no hardcoded project paths remain in bin/ or hooks/.
   - [ ] 2c watch/apply launchers still hardcode `client`/`go` command strings and `upstream-watch/` prefixes inside prompt text and merge verify; move these to `verify.merge[]` + profile values (Phase 4).
-- [ ] Phase 3 — renderer, generated sandbox profiles/settings/plists
+- [x] Phase 3 — renderer: `bin/render-runtime.sh` + `bin/render-plist.py` generate
+  4 sandbox profiles, sandbox-prefix/run wrappers (0500), agent settings, MCP config and
+  launchd plists from `sandbox/*.sb.tmpl` + profile; `uw render` / `uw launchd install|uninstall|print`;
+  re-render is byte-identical, all four profiles compile, plists pass `plutil -lint`.
 - [ ] Phase 4 — script/prompt port and full tests
 - [ ] Phase 5 — La Pluma staging shadow rehearsal
 - [ ] Phase 6 — launchd cutover and old herdr retirement

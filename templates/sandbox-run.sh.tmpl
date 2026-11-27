@@ -1,0 +1,41 @@
+#!/bin/sh
+# Rendered wrapper for merge/rollback validation commands.
+# Usage: sandbox-run.sh <merge|rollback> <local|net> <cmd>...
+
+set -u
+
+SBX_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+RUNTIME="@@RUNTIME@@"
+SANDBOX_EXEC=/usr/bin/sandbox-exec
+BASE="@@TMPBASE@@"
+
+stage=${1:-}
+profile=${2:-}
+shift 2 || exit 2
+[ -n "$stage" ] && [ -n "$profile" ] && [ $# -gt 0 ] || { echo 'usage: sandbox-run.sh <merge|rollback> <local|net> <cmd>...' >&2; exit 2; }
+case "$stage" in merge|rollback) ;; *) echo 'invalid stage' >&2; exit 2 ;; esac
+case "$profile" in local|net) ;; *) echo 'invalid profile' >&2; exit 2 ;; esac
+
+ROOT="$RUNTIME/$stage-worktree"
+[ -x "$SANDBOX_EXEC" ] || { echo 'UW_SANDBOX_UNAVAILABLE' >&2; exit 126; }
+[ -d "$ROOT" ] || { echo "UW_SANDBOX_WORKTREE_MISSING: $ROOT" >&2; exit 126; }
+PROFILE="$SBX_DIR/upstream-watch-$profile.sb"
+[ -r "$PROFILE" ] || { echo "UW_SANDBOX_PROFILE_MISSING: $PROFILE" >&2; exit 126; }
+
+mkdir -p "$BASE" "$RUNTIME/cache/go-build" "$RUNTIME/cache/go-mod" "$RUNTIME/cache/go-path" "$RUNTIME/cache/npm" 2>/dev/null || true
+TMPDIR=$(mktemp -d "$BASE/run.XXXXXX") || exit 126
+export TMPDIR
+export GOCACHE="$RUNTIME/cache/go-build"
+export GOMODCACHE="$RUNTIME/cache/go-mod"
+export GOPATH="$RUNTIME/cache/go-path"
+export npm_config_cache="$RUNTIME/cache/npm"
+export GOTELEMETRY=off
+export GOENV=off
+export NPM_CONFIG_USERCONFIG=/dev/null
+export npm_config_userconfig=/dev/null
+if [ -n "${GOFLAGS:-}" ]; then export GOFLAGS="$GOFLAGS -buildvcs=false"; else export GOFLAGS=-buildvcs=false; fi
+trap 'rm -rf "$TMPDIR"' EXIT HUP INT TERM
+
+"$SANDBOX_EXEC" -D WT="$ROOT" -D CACHE="$RUNTIME/cache" -D TMPBASE="$BASE" \
+  -D GIT_DIR="@@GIT_DIR@@" -f "$PROFILE" "$@"
+exit $?

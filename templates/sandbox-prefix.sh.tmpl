@@ -1,17 +1,18 @@
 #!/bin/sh
-# CLAUDE_CODE_SHELL_PREFIX target for the apply agent.
+# Rendered CLAUDE_CODE_SHELL_PREFIX target.
 # Classifies the command and runs it under the matching Seatbelt profile.
 # Fails closed if sandbox-exec or the profile is missing.
 
 set -u
 set -f
 
-DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-WATCH=$(CDPATH= cd -- "$DIR/.." && pwd)
+SBX_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+RUNTIME="@@RUNTIME@@"
+TOOL_ROOT="@@TOOL_ROOT@@"
 SANDBOX_EXEC=/usr/bin/sandbox-exec
-BASE=/private/tmp/la-pluma-sandbox
+BASE="@@TMPBASE@@"
 
-[ -x "$SANDBOX_EXEC" ] || { echo 'LA_PLUMA_SANDBOX_UNAVAILABLE' >&2; exit 126; }
+[ -x "$SANDBOX_EXEC" ] || { echo 'UW_SANDBOX_UNAVAILABLE' >&2; exit 126; }
 
 raw=${1:-}
 if [ -z "$raw" ]; then
@@ -19,25 +20,13 @@ if [ -z "$raw" ]; then
   exit 126
 fi
 
-PREFIX_LOG="$WATCH/logs/sandbox-prefix-$(date +%F).log"
-if [ "${LA_PLUMA_SANDBOX_DEBUG:-0}" = "1" ]; then
-  {
-    printf '=== %s argc=%s\n' "$(date +%H:%M:%S)" "$#"
-    for _a in "$@"; do printf 'ARG:%s\n' "$_a"; done
-  } >> "$PREFIX_LOG" 2>/dev/null || true
-fi
-
-# Claude Code invokes the shell prefix with the whole shell wrapper:
-#   source <snapshot> ... && eval '<command>' < /dev/null && pwd -P >| /tmp/...
-# Extract the eval payload for COMMAND CLASSIFICATION ONLY; execute the whole
-# wrapper so the shell snapshot / pwd bookkeeping still works.
+# Claude Code passes the whole shell wrapper: source <snapshot> && eval '<cmd>' && pwd.
+# Extract the eval payload for classification only; execute the original wrapper.
 classify=$raw
 case "$classify" in
   *"eval '"*) classify=${classify#*eval \'}; classify=${classify%%\'*} ;;
 esac
 
-# RTK may wrap the payload as `rtk <cmd>` / `rtk bypass <cmd>`; strip it only
-# for classification. The original wrapper is still what gets executed.
 case "$classify" in
   'rtk bypass -- '*) classify=${classify#rtk bypass -- } ;;
   'rtk bypass '*) classify=${classify#rtk bypass } ;;
@@ -49,7 +38,7 @@ case "$classify" in
   NODE_OPTIONS=--no-experimental-webstorage\ *) classify=${classify#NODE_OPTIONS=--no-experimental-webstorage } ;;
 esac
 
-# Execute the actual command without the RTK wrapper inside the eval payload.
+# Execute without the RTK wrapper inside the eval payload.
 exec_raw=$raw
 case "$exec_raw" in
   *"eval 'rtk bypass -- "*) exec_raw=$(printf '%s' "$exec_raw" | sed "s/eval 'rtk bypass -- /eval '/") ;;
@@ -59,13 +48,13 @@ case "$exec_raw" in
   *"eval 'rtk "*) exec_raw=$(printf '%s' "$exec_raw" | sed "s/eval 'rtk /eval '/") ;;
 esac
 
-mkdir -p "$BASE" "$WATCH/cache/go-build" "$WATCH/cache/go-mod" "$WATCH/cache/go-path" "$WATCH/cache/npm" 2>/dev/null || true
+mkdir -p "$BASE" "$RUNTIME/cache/go-build" "$RUNTIME/cache/go-mod" "$RUNTIME/cache/go-path" "$RUNTIME/cache/npm" 2>/dev/null || true
 TMPDIR=$(mktemp -d "$BASE/run.XXXXXX") || exit 126
 export TMPDIR
-export GOCACHE="$WATCH/cache/go-build"
-export GOMODCACHE="$WATCH/cache/go-mod"
-export GOPATH="$WATCH/cache/go-path"
-export npm_config_cache="$WATCH/cache/npm"
+export GOCACHE="$RUNTIME/cache/go-build"
+export GOMODCACHE="$RUNTIME/cache/go-mod"
+export GOPATH="$RUNTIME/cache/go-path"
+export npm_config_cache="$RUNTIME/cache/npm"
 export GOTELEMETRY=off
 export GOENV=off
 export NPM_CONFIG_USERCONFIG=/dev/null
@@ -103,8 +92,9 @@ case "${1:-}" in
     ;;
 esac
 
-PROFILE="$DIR/upstream-watch-$profile.sb"
-[ -r "$PROFILE" ] || { echo "LA_PLUMA_SANDBOX_PROFILE_MISSING: $PROFILE" >&2; exit 126; }
+PROFILE="$SBX_DIR/upstream-watch-$profile.sb"
+[ -r "$PROFILE" ] || { echo "UW_SANDBOX_PROFILE_MISSING: $PROFILE" >&2; exit 126; }
 
-"$SANDBOX_EXEC" -D WT="$WATCH/worktrees" -D CACHE="$WATCH/cache" -f "$PROFILE" /bin/zsh -c "$exec_raw"
+"$SANDBOX_EXEC" -D WT="$RUNTIME/worktrees" -D CACHE="$RUNTIME/cache" -D TMPBASE="$BASE" \
+  -D GIT_DIR="@@GIT_DIR@@" -f "$PROFILE" /bin/zsh -c "$exec_raw"
 exit $?

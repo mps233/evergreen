@@ -1,7 +1,7 @@
 (version 1)
 (allow default)
 
-;; validation profile: no external network; localhost TCP/UDP only for httptest/net.ListenPacket
+;; validation profile: no external network; localhost TCP/UDP only for tests
 (deny network*)
 (allow network-bind (local ip "localhost:*"))
 (allow network-inbound (local ip "localhost:*"))
@@ -24,7 +24,8 @@
 (allow file-write*
   (subpath (param "WT"))
   (subpath (param "CACHE"))
-  (subpath "/private/tmp")
+  (subpath (param "TMPBASE"))
+  (regex #"^/private/tmp/claude-[^/]*$")
   (literal "/dev/null")
   (literal "/dev/stdout")
   (literal "/dev/stderr")
@@ -32,16 +33,16 @@
   (literal "/dev/console"))
 
 (deny file-read*
-  (subpath "/Users/miaopasi/La-pluma/data")
-  (subpath "/Users/miaopasi/.ssh")
-  (subpath "/Users/miaopasi/.aws")
-  (subpath "/Users/miaopasi/.gnupg")
-  (subpath "/Users/miaopasi/.claude")
-  (subpath "/Users/miaopasi/.config/gh")
-  (subpath "/Users/miaopasi/Library/Keychains")
-  (literal "/Users/miaopasi/.npmrc")
-  (literal "/Users/miaopasi/.netrc")
-  (literal "/Users/miaopasi/.git-credentials")
-  (literal "/Users/miaopasi/.docker/config.json")
-  (literal "/Users/miaopasi/.kube/config"))
-(deny file-read* (regex #"^/Users/miaopasi/La-pluma(/.*)?/\.env(\.[^/]*)?$"))
+  (subpath "@@PROJECT@@/data")
+  (subpath "@@HOME@@/.ssh")
+  (subpath "@@HOME@@/.aws")
+  (subpath "@@HOME@@/.gnupg")
+  (subpath "@@HOME@@/.claude")
+  (subpath "@@HOME@@/.config/gh")
+  (subpath "@@HOME@@/Library/Keychains")
+  (literal "@@HOME@@/.npmrc")
+  (literal "@@HOME@@/.netrc")
+  (literal "@@HOME@@/.git-credentials")
+  (literal "@@HOME@@/.docker/config.json")
+  (literal "@@HOME@@/.kube/config"))
+(deny file-read* (regex #"^@@PROJECT_ESC@@(/.*)?/\.env(\.[^/]*)?$"))

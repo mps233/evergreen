@@ -1,0 +1,49 @@
+(version 1)
+(allow default)
+
+;; git push profile: git + external network; credential helper may read gh config
+(deny network*)
+(allow network-outbound)
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+
+(deny appleevent-send)
+(deny process-exec
+  (literal "/usr/bin/open")
+  (literal "/usr/bin/osascript")
+  (literal "/usr/bin/security")
+  (literal "/usr/bin/curl")
+  (literal "/usr/bin/ssh")
+  (literal "/usr/bin/scp")
+  (literal "/usr/bin/nc"))
+
+(deny file-write*)
+(allow file-write*
+  (subpath (param "WT"))
+  (subpath (param "CACHE"))
+  (subpath (param "TMPBASE"))
+  (regex #"^/private/tmp/claude-[^/]*$")
+  (subpath (param "GIT_DIR"))
+  (literal "/dev/null")
+  (literal "/dev/stdout")
+  (literal "/dev/stderr")
+  (literal "/dev/tty")
+  (literal "/dev/console"))
+(deny file-write*
+  (subpath (param "GIT_DIR") "/hooks")
+  (literal (param "GIT_DIR") "/config"))
+
+(deny file-read*
+  (subpath "@@PROJECT@@/data")
+  (subpath "@@HOME@@/.ssh")
+  (subpath "@@HOME@@/.aws")
+  (subpath "@@HOME@@/.gnupg")
+  (subpath "@@HOME@@/.claude")
+  (subpath "@@HOME@@/.config/gh")
+  (subpath "@@HOME@@/Library/Keychains")
+  (literal "@@HOME@@/.npmrc")
+  (literal "@@HOME@@/.netrc")
+  (literal "@@HOME@@/.git-credentials")
+  (literal "@@HOME@@/.docker/config.json")
+  (literal "@@HOME@@/.kube/config"))
+(deny file-read* (regex #"^@@PROJECT_ESC@@(/.*)?/\.env(\.[^/]*)?$"))

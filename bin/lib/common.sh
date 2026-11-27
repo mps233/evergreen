@@ -4,9 +4,13 @@
 
 # Resolve the active project profile. The caller may pre-set UW_* (tests) or
 # UPSTREAM_WATCH_PROJECT / UPSTREAM_WATCH_PROFILE.
-if [[ -z "${UW_PROFILE_JSON:-}" ]]; then
+# The tool context defines uw_* helpers; source it when not already loaded.
+if ! declare -F uw_ensure_runtime >/dev/null 2>&1; then
+  _common_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
   # shellcheck source=context.sh
-  source "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/context.sh"
+  source "$_common_dir/context.sh"
+fi
+if [[ -z "${UW_PROFILE_JSON:-}" ]]; then
   uw_load_profile
 fi
 uw_ensure_runtime
