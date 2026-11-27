@@ -30,11 +30,13 @@ if targets_path:
     except Exception:
         targets = {}
 
-# 不允许自动实施的 target：pinned 工具、vendored 代码、数据源
-DENY = {
-    'scrcpy', 'MaaCore', 'maa-cli', 'MaaResource',
-    'ArknightsGameData', 'islandcn',
-}
+# 不允许自动实施的 target：来自 profile 的 policy.denyAutoApply。
+DENY = set()
+try:
+    _profile = json.loads(Path(os.environ['UW_PROFILE_JSON']).read_text(encoding='utf-8'))
+    DENY = set((_profile.get('policy') or {}).get('denyAutoApply') or [])
+except Exception:
+    DENY = set()
 
 heading_re = re.compile(r'^###\s+(\S+)\s+(\S+)\s+→\s+(\S+)')
 decision_re = re.compile(r'\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*(apply|done|ignore|watch|manual|superseded|visual-ok)\s*\|')

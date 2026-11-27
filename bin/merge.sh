@@ -235,9 +235,9 @@ fi
 
 # 危险路径检查
 FILES="$(git -C "$MERGE_WT" diff --name-only origin/main...HEAD)"
-if printf '%s\n' "$FILES" | grep -qE '^\.github/|^data/|^go/build/|(^|/)\.env|^go/Dockerfile$|^docker-compose\.ya?ml$'; then
+if PROTECTED_HITS="$(printf '%s\n' "$FILES" | python3 "$UW_TOOL_ROOT/bin/check-protected-paths.py" "$UW_PROFILE_JSON")"; then
   log "ERROR: 改动包含受保护路径，拒绝合并"
-  printf '%s\n' "$FILES" | grep -E '^\.github/|^data/|^go/build/|(^|/)\.env|^go/Dockerfile$|^docker-compose\.ya?ml$' | tee -a "$LOG"
+  printf '%s\n' "$PROTECTED_HITS" | tee -a "$LOG"
   bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并被拒绝 ${TODAY}" --body "改动包含受保护路径" --sound request || true
   exit 1
 fi
@@ -293,17 +293,27 @@ fi
 
 # 依赖升级最容易在 Docker 阶段才暴露：本地用官方 registry，镜像用 npmmirror，
 # 小众包在镜像站可能缺失。这里用与 go/Dockerfile 相同的 registry 配置预演一次。
-if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-  log "  · Docker 前端阶段预演（registry 与 Dockerfile 一致）"
-  if docker build -f go/Dockerfile --target frontend -t "la-pluma-preflight:$$" "$MERGE_WT" >>"$LOG" 2>&1; then
-    log "  ✅ docker frontend"
-    docker rmi "la-pluma-preflight:$$" >/dev/null 2>&1 || true
+DOCKER_ENABLED="$(uw_cfg 'if .verify.docker.enabled == null then false else .verify.docker.enabled end')"
+if [[ "$DOCKER_ENABLED" == "true" ]]; then
+  DOCKER_FILE="$(uw_cfg '.verify.docker.file // "Dockerfile"')"
+  DOCKER_TARGET="$(uw_cfg '.verify.docker.target // ""')"
+  DOCKER_TAG="$(uw_cfg '.verify.docker.tagPrefix // "upstream-watch-preflight"')-$$"
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    log "  · Docker 预演（$DOCKER_FILE${DOCKER_TARGET:+ --target $DOCKER_TARGET}）"
+    docker_args=(-f "$DOCKER_FILE")
+    [[ -n "$DOCKER_TARGET" ]] && docker_args+=(--target "$DOCKER_TARGET")
+    if docker build "${docker_args[@]}" -t "$DOCKER_TAG" "$MERGE_WT" >>"$LOG" 2>&1; then
+      log "  ✅ docker"
+      docker rmi "$DOCKER_TAG" >/dev/null 2>&1 || true
+    else
+      log "  ❌ docker"
+      FAILED=1
+    fi
   else
-    log "  ❌ docker frontend"
-    FAILED=1
+    log "  · 跳过 docker：docker 不可用"
   fi
 else
-  log "  · 跳过 docker frontend：docker 不可用"
+  log "  · 跳过 docker：profile 未启用 verify.docker"
 fi
 
 if [[ $FAILED -ne 0 ]]; then
