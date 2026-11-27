@@ -250,7 +250,8 @@ for idx in "${!BATCHES[@]}"; do
       fi
     fi
 
-    PROMPT="请读取并执行 $WATCH_DIR/apply-prompt.md。本轮参数：
+    APPEND_PROMPT="$(uw_cfg '.modules.apply.appendPrompt // ""')"
+PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/apply.md。本轮参数：
 - 日期：$TODAY
 - 批次：$BATCH_NAME
 - target：$BATCH_TARGETS
@@ -260,8 +261,9 @@ for idx in "${!BATCHES[@]}"; do
 - 记录：$WATCH_DIR/reports/apply-$SAFE-$STAMP_SAFE.json
 - 批次清单：$BATCH_JSON
 - facts：$UW_GENERATED/facts.md
+${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 裁决：$WATCH_DIR/decisions.md（只看这些 target 的 apply 行）
-- 先读完整 apply-prompt.md，再执行；只在 worktree 改代码，不碰主工作区/main，不改 .github/data/.env。
+- 先读完整 prompts/apply.md，再执行；只在 worktree 改代码，不碰主工作区/main，不改 .github/data/.env。
 "
 
     if herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 7200000 >>"$LOG" 2>&1; then

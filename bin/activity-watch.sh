@@ -93,11 +93,12 @@ if [[ -z "$AGENT_STATUS" ]]; then
   sleep 3
 fi
 
-PROMPT="请读取并执行 $WATCH_DIR/activity-prompt.md。本轮参数：
+APPEND_PROMPT="$(uw_cfg '.modules.activity.appendPrompt // ""')"
+PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/activity.md。本轮参数：
 - 日期：${TODAY}
 - 报告：${REPORT}
 - 状态：${STATE}
-- 先读完整 activity-prompt.md，再执行；只读，只写活动报告/状态；不运行 MAA/ADB/scrcpy、不改代码。
+- 先读完整 prompts/activity.md，再执行；只读，只写活动报告/状态；不运行 MAA/ADB/scrcpy、不改代码。
 "
 if ! herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 1800000 >>"$LOG" 2>&1; then
   log "活动监测 agent 结束但状态非 done"

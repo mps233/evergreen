@@ -97,12 +97,13 @@ if [[ -z "$AGENT_STATUS" ]]; then
   sleep 3
 fi
 
-PROMPT="请读取并执行 $WATCH_DIR/research-prompt.md。本轮参数：
+APPEND_PROMPT="$(uw_cfg '.modules.research.appendPrompt // ""')"
+PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/research.md。本轮参数：
 - 焦点：${FOCUS}
 - 日期：${TODAY}
 - 报告：${REPORT}
 - 状态：${STATE}
-- 先读完整 research-prompt.md，再执行；只读，只写研究报告/状态；不安装、不改代码。
+- 先读完整 prompts/research.md，再执行；只读，只写研究报告/状态；不安装、不改代码。
 "
 if ! herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 1800000 >>"$LOG" 2>&1; then
   log "研究 agent 结束但状态非 done"

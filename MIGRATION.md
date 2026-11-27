@@ -25,12 +25,12 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
   - [x] 2b guard-core parameterized: project/runtime roots, searchRoots, sensitive/protected paths, branch prefix + base branch, npm/go workdirs & scripts, registry, web hosts, generated sandbox prefix all come from the profile.
   - [x] 2b containment: apply runs are bound to one worktree (`UW_APPLY_WORKTREE`, fail closed), pathspec magic/globs rejected, `.git`/`.claude` writes denied, relative git tokens resolved against the project root.
   - [x] 2b entry scripts: apply/merge/daily/apply-on-decision/rollback/watch/activity/research/sync-local-main/sync-installed now source `bin/lib/context.sh` or `common.sh`; no hardcoded project paths remain in bin/ or hooks/.
-  - [ ] 2c watch/apply launchers still hardcode `client`/`go` command strings and `upstream-watch/` prefixes inside prompt text and merge verify; move these to `verify.merge[]` + profile values (Phase 4).
+  - [x] 2c verify/prompt genericization completed in Phase 4.
 - [x] Phase 3 — renderer: `bin/render-runtime.sh` + `bin/render-plist.py` generate
   4 sandbox profiles, sandbox-prefix/run wrappers (0500), agent settings, MCP config and
   launchd plists from `sandbox/*.sb.tmpl` + profile; `uw render` / `uw launchd install|uninstall|print`;
   re-render is byte-identical, all four profiles compile, plists pass `plutil -lint`.
-- [ ] Phase 4 — script/prompt port and full tests
+- [x] Phase 4 — verify steps come from `verify.merge[]`; `facts.md` rendered per project and passed to agents; core prompts in `prompts/` with per-project appends loaded from the profile; legacy La Pluma copy preserved as `*.append.md`; md refs, settings and sandbox paths all point at `<runtime>/generated`.
 - [ ] Phase 5 — La Pluma staging shadow rehearsal
 - [ ] Phase 6 — launchd cutover and old herdr retirement
 - [ ] Phase 7 — rollback drill, 7-day acceptance, archive/removal
