@@ -15,14 +15,14 @@ mkdir -p "$UW_LOGS"
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >>"$LOG"; }
 
-branch="$(git -C "$ROOT" branch --show-current 2>/dev/null || true)"
+branch="$(git -C "$UW_PROJECT_ROOT" branch --show-current 2>/dev/null || true)"
 if [[ "$branch" != "main" ]]; then
   log "跳过：主工作区当前分支是 ${branch:-unknown}，不是 main"
   exit 0
 fi
 
-if git -C "$ROOT" merge --ff-only origin/main >>"$LOG" 2>&1; then
-  log "本地 main 已同步到 $(git -C "$ROOT" rev-parse --short main)"
+if git -C "$UW_PROJECT_ROOT" merge --ff-only origin/main >>"$LOG" 2>&1; then
+  log "本地 main 已同步到 $(git -C "$UW_PROJECT_ROOT" rev-parse --short main)"
 else
   log "WARN: 本地 main 无法快进（可能有未提交改动与上游重叠）；未做 reset/stash"
 fi

@@ -330,7 +330,11 @@ log "已推送 main @ $NEW_SHA"
 
 # 主工作区保持最新，否则下一轮巡检会读旧 go.mod/package-lock，产生假更新。
 git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || log "WARN: fetch origin main 失败"
-bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+if [[ "$(uw_cfg 'if .git.syncLocalMain == null then true else .git.syncLocalMain end')" == "true" ]]; then
+  bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+else
+  log "syncLocalMain=false，跳过本地 main 快进"
+fi
 
 # 标记 JSON 与 decisions，防止下一轮重复合并。每轮记录独立，不覆盖历史。
 for b in "${MERGED[@]}"; do
