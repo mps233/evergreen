@@ -3,8 +3,14 @@
 # 不修改代码、不安装依赖、不触发实施/合并。
 set -euo pipefail
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+uw_ensure_runtime
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+
 STATE="$WATCH_DIR/research-state.json"
 LOG_DIR="$WATCH_DIR/logs"
 TODAY="$(date +%Y-%m-%d)"
@@ -76,7 +82,7 @@ if [[ "$AGENT_STATUS" == "working" ]]; then
 fi
 if [[ "$AGENT_STATUS" == "blocked" ]]; then
   log "研究 agent 卡在权限对话框，跳过本轮"
-  bash "$WATCH_DIR/bin/notify.sh" "技术研究需要处理" --body "打开 $TAB_LABEL" --sound request || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "技术研究需要处理" --body "打开 $TAB_LABEL" --sound request || true
   exit 0
 fi
 
@@ -110,11 +116,11 @@ PROPOSALS=0
 if [[ -n "${REPORT:-}" && -f "$REPORT" ]]; then
   PROPOSALS=$(grep -cE '^### .*(adopt-candidate|research)' "$REPORT" || true)
   log "报告：${REPORT}（提案 ${PROPOSALS:-0} 条）"
-  bash "$WATCH_DIR/bin/notify.sh" "技术研究 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "技术研究 ${TODAY}" \
     --body "焦点 ${FOCUS}；提案 ${PROPOSALS:-0} 条" --sound request || true
 else
   log "未生成研究报告"
-  bash "$WATCH_DIR/bin/notify.sh" "技术研究未生成报告" --body "查看 $TAB_LABEL" --sound request || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "技术研究未生成报告" --body "查看 $TAB_LABEL" --sound request || true
 fi
 
 jq --arg ts "$STAMP" --arg report "${REPORT:-}" --arg focus "$FOCUS" --argjson next "$NEXT_INDEX" \

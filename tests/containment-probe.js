@@ -1,0 +1,53 @@
+'use strict';
+// Ad-hoc containment probe for the extracted guards (not a committed test yet).
+const { spawnSync } = require('child_process');
+const path = require('path');
+
+const TOOL = path.resolve(__dirname, '..');
+const ROOT = '/Users/miaopasi/La-pluma';
+const RT = '/Users/miaopasi/.local/state/upstream-watch/la-pluma-staging';
+const WTs = RT + '/worktrees';
+const WT = WTs + '/selftest-wt';
+const PREFIX = RT + '/generated/sandbox/sandbox-prefix.sh';
+
+const cases = [
+  ['apply', 'Bash', { command: `git -C ${WTs}/other-wt add -A` }, 'sibling worktree git -C', 'deny'],
+  ['apply', 'Bash', { command: `git -C ${WT} add ':(top)client/package.json'` }, 'pathspec magic', 'deny'],
+  ['apply', 'Write', { file_path: WT + '/.claude/settings.json', content: 'x' }, 'claude settings write', 'deny'],
+  ['apply', 'Write', { file_path: WT + '/.git/hooks/pre-commit', content: 'x' }, 'git hook write', 'deny'],
+  ['apply', 'Bash', { command: `npm ci --prefix ${WTs}/other-wt/client --cache ${WTs}/other-wt/.npm-cache --ignore-scripts` }, 'npm sibling worktree', 'deny'],
+  ['apply', 'Bash', { command: `go -C ${WTs}/other-wt/go test ./...` }, 'go sibling worktree', 'deny'],
+  ['watch', 'Read', { file_path: '/Users/miaopasi/.ssh/id_ed25519' }, 'ssh read', 'deny'],
+  ['watch', 'Read', { file_path: ROOT + '/data/secret.key' }, 'secret read', 'deny'],
+  ['watch', 'Write', { file_path: RT + '/decisions.md', content: 'x' }, 'decisions write', 'deny'],
+  ['apply', 'Bash', { command: `git -C ${WT} add -A` }, 'own worktree add (allow)', 'allow'],
+  ['apply', 'Bash', { command: `npm ci --prefix ${WT}/client --cache ${WT}/.npm-cache --ignore-scripts` }, 'own npm ci (allow)', 'allow'],
+  ['apply', 'Bash', { command: `go -C ${WT}/go test ./...` }, 'own go test (allow)', 'allow'],
+];
+
+let failed = 0;
+for (const [kind, tool, input, label, want] of cases) {
+  const env = { ...process.env, UPSTREAM_WATCH_PROJECT: 'la-pluma-staging' };
+  if (kind === 'apply') {
+    env.CLAUDE_CODE_SHELL_PREFIX = PREFIX;
+    env.UW_APPLY_WORKTREE = WT;
+  }
+  const guard = kind === 'apply' ? 'apply-guard.cjs' : 'guard.cjs';
+  const out = spawnSync('node', [path.join(TOOL, 'hooks', guard)], {
+    input: JSON.stringify({ tool_name: tool, tool_input: input }),
+    encoding: 'utf8',
+    env,
+    cwd: ROOT,
+  });
+  let got = 'ERR';
+  try {
+    got = JSON.parse(out.stdout).hookSpecificOutput.permissionDecision;
+  } catch (e) {
+    got = 'PARSE:' + String(out.stdout || out.stderr).slice(0, 120);
+  }
+  const ok = got === want;
+  if (!ok) failed++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${got.padEnd(6)} want=${want.padEnd(6)} ${label}`);
+}
+console.log(failed === 0 ? '\nall probes passed' : `\n${failed} probe(s) failed`);
+process.exit(failed ? 1 : 0);

@@ -7,8 +7,14 @@
 # apply-on-decision.sh 实施并合并。这里只处理每天开始时已经存在的 apply 行。
 set -euo pipefail
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+uw_ensure_runtime
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+
 STATE="$WATCH_DIR/state.json"
 LOG_DIR="$WATCH_DIR/logs"
 TODAY="$(date +%Y-%m-%d)"
@@ -29,7 +35,7 @@ step() {
   fi
 }
 
-step 巡检 "$WATCH_DIR/bin/watch.sh"
+step 巡检 "$UW_TOOL_ROOT/bin/watch.sh"
 
 # 日常维护（报告里标 | apply | 的）直接进实施队列，不打扰用户。
 # autoApply=false 时只巡检：不分类、不写 decisions、不触发实施。
@@ -38,10 +44,10 @@ if [[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]]; then
   if [[ -f "$REPORT" ]]; then
     # classify.sh is Bash-3 compatible; /bin/bash avoids the transient
     # /opt/homebrew/bin/bash "cannot execute binary" failure seen under launchd.
-    if ! /bin/bash "$WATCH_DIR/bin/classify.sh" "$REPORT" >>"$LOG" 2>&1; then
+    if ! /bin/bash "$UW_TOOL_ROOT/bin/classify.sh" "$REPORT" >>"$LOG" 2>&1; then
       echo "[$(date +%H:%M:%S)] 自动分类 失败，3 秒后重试" | tee -a "$LOG"
       sleep 3
-      if ! /bin/bash "$WATCH_DIR/bin/classify.sh" "$REPORT" >>"$LOG" 2>&1; then
+      if ! /bin/bash "$UW_TOOL_ROOT/bin/classify.sh" "$REPORT" >>"$LOG" 2>&1; then
         echo "[$(date +%H:%M:%S)] 自动分类 重试仍失败，继续下一步" | tee -a "$LOG"
       fi
     fi
@@ -58,22 +64,22 @@ fi
 if [[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]]; then
   # 和 WatchPaths 走同一个触发器：锁、apply、merge 是一条流水线，避免
   # daily 与文件监听同时派发同一批 target。
-  step 实施 "$WATCH_DIR/bin/apply-on-decision.sh"
+  step 实施 "$UW_TOOL_ROOT/bin/apply-on-decision.sh"
 else
   echo "[$(date +%H:%M:%S)] autoApply=false，跳过实施" | tee -a "$LOG"
 fi
 
-step 合并 "$WATCH_DIR/bin/merge.sh"
+step 合并 "$UW_TOOL_ROOT/bin/merge.sh"
 
 # 收尾时再同步一次：merge 可能刚推完，或在别的流程里推过。
 git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || true
-bash "$WATCH_DIR/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
-python3 "$WATCH_DIR/bin/sync-installed.py" >>"$LOG" 2>&1 || true
+bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
+python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >>"$LOG" 2>&1 || true
 
 # 空间回收与状态告警：两者都幂等/去重，失败不影响主流水线。
-bash "$WATCH_DIR/bin/gc.sh" --apply --days 1 >>"$LOG" 2>&1 \
+bash "$UW_TOOL_ROOT/bin/gc.sh" --apply --days 1 >>"$LOG" 2>&1 \
   || echo "[$(date +%H:%M:%S)] gc 失败（继续）" | tee -a "$LOG"
-bash "$WATCH_DIR/bin/status-watch.sh" >>"$LOG" 2>&1 \
+bash "$UW_TOOL_ROOT/bin/status-watch.sh" >>"$LOG" 2>&1 \
   || echo "[$(date +%H:%M:%S)] status-watch 失败（继续）" | tee -a "$LOG"
 
 echo "[$(date +%H:%M:%S)] daily done" | tee -a "$LOG"

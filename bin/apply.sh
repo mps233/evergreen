@@ -3,15 +3,21 @@
 # 开一个独立 worktree + agent，改完跑验证、提交、推送到 upstream-watch/<target>。
 set -euo pipefail
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+uw_ensure_runtime
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+
 STATE="$WATCH_DIR/state.json"
 LOG_DIR="$WATCH_DIR/logs"
 TODAY="$(date +%Y-%m-%d)"
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
 LOG="$LOG_DIR/apply-$TODAY.log"
 DECISIONS="${UPSTREAM_DECISIONS_FILE:-$WATCH_DIR/decisions.md}"
-SANDBOX_PREFIX="$WATCH_DIR/bin/sandbox-prefix.sh"
+SANDBOX_PREFIX="$UW_TOOL_ROOT/bin/sandbox-prefix.sh"
 SANDBOX_VERSION="sbx4"
 SETTINGS="$WATCH_DIR/apply-settings.json"
 
@@ -166,14 +172,14 @@ fi
 
 sandbox_fail() {
   log "ERROR: $*"
-  bash "$WATCH_DIR/bin/notify.sh" "上游实施被沙箱阻断 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游实施被沙箱阻断 ${TODAY}" \
     --body "$*" --sound request || true
   exit 1
 }
 
 [[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
 for _p in local net git-local git-net; do
-  [[ -r "$WATCH_DIR/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+  [[ -r "$UW_TOOL_ROOT/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
 done
 [[ -x "$SANDBOX_PREFIX" ]] || sandbox_fail 'sandbox-prefix.sh 不可执行'
 jq -e --arg p "$SANDBOX_PREFIX" '.env.CLAUDE_CODE_SHELL_PREFIX == $p' "$SETTINGS" >/dev/null 2>&1 \
@@ -310,7 +316,7 @@ else
 fi
 
 BRANCHES="$(git -C "$ROOT" branch --list 'upstream-watch/*' --format='%(refname:short)' | tr '\n' ' ')"
-bash "$WATCH_DIR/bin/notify.sh" "上游升级已完成 $TODAY" \
+bash "$UW_TOOL_ROOT/bin/notify.sh" "上游升级已完成 $TODAY" \
   --body "分支：${BRANCHES:-无}" --sound request || true
 
 log "=== done ==="

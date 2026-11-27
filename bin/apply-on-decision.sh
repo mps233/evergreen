@@ -4,8 +4,14 @@
 # launchd 由 bin/com.mps233.lapluma.upstream-apply.plist 的 WatchPaths 调用。
 set -euo pipefail
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+uw_ensure_runtime
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+
 DECISIONS="$WATCH_DIR/decisions.md"
 STATE="$WATCH_DIR/state.json"
 LOG_DIR="$WATCH_DIR/logs"
@@ -52,21 +58,21 @@ for pass in 1 2 3; do
     break
   fi
   log "=== 实施第 ${pass} 轮 ==="
-  if bash "$WATCH_DIR/bin/apply.sh" >>"$LOG" 2>&1; then
+  if bash "$UW_TOOL_ROOT/bin/apply.sh" >>"$LOG" 2>&1; then
     log "apply 阶段完成，开始合并"
-    if ! bash "$WATCH_DIR/bin/merge.sh" >>"$LOG" 2>&1; then
+    if ! bash "$UW_TOOL_ROOT/bin/merge.sh" >>"$LOG" 2>&1; then
       log "merge 阶段失败，停止后续轮次；请查看 merge 日志"
       break
     fi
   else
     log "apply 阶段失败，不执行 merge；请查看 apply 日志"
-    bash "$WATCH_DIR/bin/notify.sh" "上游实施失败 ${TODAY}" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "上游实施失败 ${TODAY}" \
       --body "apply 阶段失败，decisions.md 仍保留 apply 行" --sound request || true
     break
   fi
   # 用户在批次执行期间可能又追加了裁决；刷新基线后检查下一轮。
   git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || log "WARN: fetch origin main 失败"
-  python3 "$WATCH_DIR/bin/sync-installed.py" >>"$LOG" 2>&1 || log "installed 同步失败"
+  python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >>"$LOG" 2>&1 || log "installed 同步失败"
 
   # 只有用户在批次执行期间又追加了新的裁决，才进入下一轮。同一行 apply
   # 在 apply/merge 失败后保持 hash 不变，不能原地重复派发。

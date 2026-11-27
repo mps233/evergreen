@@ -22,7 +22,10 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
 - [x] Phase 1 — standalone repo cloned from `dd79e394` (50 files, fsck clean)
 - [ ] Phase 2 — config layer + guard refactor
   - [x] 2a read-only operator layer: `context`/`common`, `status`, `pending`, `decide`, `clean-decisions`, `gc` are profile/runtime driven; staging runtime seeded and tested.
-  - [ ] 2b guard-core parameterization and all entry scripts
+  - [x] 2b guard-core parameterized: project/runtime roots, searchRoots, sensitive/protected paths, branch prefix + base branch, npm/go workdirs & scripts, registry, web hosts, generated sandbox prefix all come from the profile.
+  - [x] 2b containment: apply runs are bound to one worktree (`UW_APPLY_WORKTREE`, fail closed), pathspec magic/globs rejected, `.git`/`.claude` writes denied, relative git tokens resolved against the project root.
+  - [x] 2b entry scripts: apply/merge/daily/apply-on-decision/rollback/watch/activity/research/sync-local-main/sync-installed now source `bin/lib/context.sh` or `common.sh`; no hardcoded project paths remain in bin/ or hooks/.
+  - [ ] 2c watch/apply launchers still hardcode `client`/`go` command strings and `upstream-watch/` prefixes inside prompt text and merge verify; move these to `verify.merge[]` + profile values (Phase 4).
 - [ ] Phase 3 — renderer, generated sandbox profiles/settings/plists
 - [ ] Phase 4 — script/prompt port and full tests
 - [ ] Phase 5 — La Pluma staging shadow rehearsal

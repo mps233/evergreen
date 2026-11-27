@@ -16,11 +16,61 @@
 const path = require('path');
 const fs = require('fs');
 
-const ROOT = '/Users/miaopasi/La-pluma';
-const WATCH = path.join(ROOT, '.agents/upstream-watch');
-const REPORTS = path.join(WATCH, 'reports');
-const WORKTREES = path.join(WATCH, 'worktrees');
-const SANDBOX_PREFIX = path.join(WATCH, 'bin/sandbox-prefix.sh');
+const { loadProjectConfig } = require('./project-config.cjs');
+
+let CONFIG = null;
+let CONFIG_ERROR = null;
+try {
+  CONFIG = loadProjectConfig();
+} catch (e) {
+  CONFIG_ERROR = e;
+}
+
+const TOOL_ROOT = path.resolve(__dirname, '../..');
+const ROOT = CONFIG ? CONFIG.projectRoot : '';
+const WATCH = CONFIG ? CONFIG.runtimeRoot : '';
+const REPORTS = CONFIG ? CONFIG.paths.reports : '';
+const WORKTREES = CONFIG ? CONFIG.paths.worktrees : '';
+const PROFILE_HOME = CONFIG ? CONFIG.profileHome : '';
+const SANDBOX_PREFIX = CONFIG
+  ? path.join(CONFIG.paths.generated, 'sandbox', 'sandbox-prefix.sh')
+  : '';
+
+const GIT_CFG = (CONFIG && CONFIG.config.git) || {};
+const REMOTE = GIT_CFG.remote || 'origin';
+const BASE_BRANCH = REMOTE + '/' + (GIT_CFG.baseBranch || 'main');
+const BRANCH_PREFIX = GIT_CFG.branchPrefix || 'upstream-watch/';
+const BRANCH_RE = new RegExp(
+  '^' + BRANCH_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[A-Za-z0-9._-]+$'
+);
+
+const PM = (CONFIG && CONFIG.config.packageManagers) || {};
+const NPM_WORKDIR = (PM.npm && PM.npm.workdir) || 'client';
+const GO_WORKDIR = (PM.go && PM.go.workdir) || 'go';
+const NPM_SCRIPTS = new Set((PM.npm && PM.npm.scripts) || [
+  'lint', 'type-check', 'test', 'test:coverage', 'build', 'format',
+]);
+const NPM_REGISTRY = ((PM.npm && PM.npm.registry) || 'https://registry.npmjs.org').replace(/\/+$/, '');
+
+const POLICY = (CONFIG && CONFIG.config.policy) || {};
+const DEFAULT_SENSITIVE = [
+  'data/', 'secret.key', '.env*', '.git/', '.git-credentials', '.netrc', '.npmrc',
+  '.pypirc', '*.pem', '*.key', 'id_*', 'credentials*', '.docker/config.json',
+  '.kube/config',
+];
+const SENSITIVE_PATTERNS = DEFAULT_SENSITIVE.concat(POLICY.sensitivePaths || []);
+const DEFAULT_PROTECTED = [
+  '.github/', 'data/', 'go/build/', '.git/', '.claude/', '.agents/', 'AGENTS.md',
+  'CLAUDE.md', '.mcp.json', '.env*', 'go/Dockerfile', 'docker-compose.yml',
+  'docker-compose.yaml',
+];
+const PROTECTED_PATTERNS = DEFAULT_PROTECTED.concat(GIT_CFG.protectedPaths || []);
+const SEARCH_ROOTS = (POLICY.searchRoots || []).map((p) =>
+  path.isAbsolute(p) ? p : path.join(ROOT, p)
+);
+
+const ACTIVITY_HOSTS = new Set((POLICY.web && POLICY.web.activityHosts) || []);
+const RESEARCH_HOSTS = new Set((POLICY.web && POLICY.web.researchHosts) || []);
 
 function deny(reason) {
   return { ok: false, reason: String(reason || 'denied') };
@@ -49,7 +99,7 @@ function real(p) {
 const REAL_ROOT = real(ROOT);
 const REAL_REPORTS = real(REPORTS);
 const REAL_WORKTREES = real(WORKTREES);
-const REAL_DATA = real(path.join(ROOT, 'data'));
+const READ_ROOTS = [ROOT, WATCH, TOOL_ROOT, PROFILE_HOME].filter(Boolean).map(real);
 
 function under(parent, p) {
   const r = real(p);
@@ -57,16 +107,34 @@ function under(parent, p) {
   return r === q || r.startsWith(q + path.sep);
 }
 
+function relMatch(rel, pattern) {
+  const norm = rel.split(path.sep).join('/');
+  if (pattern.endsWith('/')) {
+    const p = pattern.slice(0, -1);
+    return norm === p || norm.startsWith(pattern);
+  }
+  if (pattern.startsWith('*.')) return path.posix.basename(norm).endsWith(pattern.slice(1));
+  if (pattern.endsWith('*')) return path.posix.basename(norm).startsWith(pattern.slice(0, -1));
+  if (pattern.includes('/')) return norm === pattern || norm.startsWith(pattern + '/');
+  return path.posix.basename(norm) === pattern;
+}
+
+function isSensitiveRel(rel) {
+  const norm = rel.split(path.sep).join('/');
+  const seg = norm.split('/');
+  if (seg.includes('.git') || seg.includes('.claude')) return true;
+  return SENSITIVE_PATTERNS.some((p) => relMatch(norm, p));
+}
+
 function isSensitive(p) {
   const r = real(p);
-  if (!under(REAL_ROOT, r)) return true;
-  const rel = path.relative(REAL_ROOT, r);
-  const seg = rel.split(path.sep);
-  if (seg[0] === 'data') return true;
-  const base = path.basename(r);
-  if (base === 'secret.key') return true;
-  if (base === '.env' || base.startsWith('.env.')) return true;
-  return false;
+  if (!under(REAL_ROOT, r)) return false;
+  return isSensitiveRel(path.relative(REAL_ROOT, r));
+}
+
+function protectedRel(rel) {
+  const norm = rel.split(path.sep).join('/');
+  return PROTECTED_PATTERNS.some((p) => relMatch(norm, p));
 }
 
 function readable(p) {
@@ -74,15 +142,21 @@ function readable(p) {
   const s = String(p);
   if (s.startsWith('~')) return false;
   if (/(^|[\\/])\.\.([\\/]|$)/.test(s)) return false;
-  return under(REAL_ROOT, s) && !isSensitive(s);
+  const r = real(s);
+  if (!READ_ROOTS.some((root) => under(root, r))) return false;
+  if (under(REAL_ROOT, r) && isSensitive(r)) return false;
+  return true;
 }
 
-// A search root must be a real subdirectory: the repo root would sweep data/ and .env*.
+// A search root must be a real subdirectory and (when configured) inside one of
+// the profile's searchRoots; the project root would sweep data/ and .env*.
 function searchRootOk(p) {
   if (!readable(p)) return false;
   const r = real(p);
   if (r === REAL_ROOT) return false;
-  if (r === REAL_DATA || REAL_DATA.startsWith(r + path.sep)) return false;
+  if (under(REAL_ROOT, r) && isSensitive(r)) return false;
+  if (under(REAL_WORKTREES, r)) return inOwnWorktree(r);
+  if (SEARCH_ROOTS.length && !SEARCH_ROOTS.some((root) => under(root, r))) return false;
   return true;
 }
 
@@ -188,7 +262,7 @@ function gitTokenError(a) {
     return null;
   }
   if (a.startsWith('/')) return readable(a) ? null : 'absolute path denied: ' + a;
-  if (isSensitive(a)) return 'sensitive path denied: ' + a;
+  if (isSensitive(path.join(ROOT, a))) return 'sensitive path denied: ' + a;
   return null;
 }
 
@@ -228,10 +302,14 @@ function gitAdd(rest, wt) {
   if (bad) return deny('git add flag denied: ' + bad);
   for (const a of rest) {
     if (a.startsWith('-')) continue;
+    if (a.startsWith(':')) return deny('git add pathspec magic denied: ' + a);
+    if (/[*?\[\]{}]/.test(a)) return deny('git add glob denied: ' + a);
     if (/(^|[\\/])\.\.([\\/]|$)/.test(a)) return deny('git add parent path denied: ' + a);
     const resolved = a.startsWith('/') ? a : path.resolve(real(wt), a);
     if (!under(REAL_WORKTREES, resolved)) return deny('git add path outside worktree: ' + a);
-    if (isSensitive(resolved)) return deny('git add sensitive path denied: ' + a);
+    const inner = path.relative(real(wt), resolved).split(path.sep).join('/');
+    if (isSensitiveRel(inner)) return deny('git add sensitive path denied: ' + a);
+    if (protectedRel(inner)) return deny('git add protected path denied: ' + a);
   }
   return allow('git add');
 }
@@ -250,15 +328,15 @@ function gitPush(rest) {
   const bad = firstBadFlag(rest, [], []);
   if (bad) return deny('git push flag denied: ' + bad);
   const pos = rest.filter((a) => !a.startsWith('-'));
-  if (pos[0] !== 'origin') return deny('git push remote must be origin');
-  if (pos.length < 2) return deny('git push requires an explicit upstream-watch/* refspec');
+  if (pos[0] !== REMOTE) return deny('git push remote must be ' + REMOTE);
+  if (pos.length < 2) return deny('git push requires an explicit ' + BRANCH_PREFIX + '* refspec');
   for (const r of pos.slice(1)) {
     if (r.includes('+') || r.includes('..') || r.includes('^') || r.includes('*')) {
       return deny('git push refspec denied: ' + r);
     }
     const colon = r.indexOf(':');
     const src = colon >= 0 ? r.slice(0, colon) : r;
-    if (!/^upstream-watch\/[A-Za-z0-9._-]+$/.test(src)) {
+    if (!BRANCH_RE.test(src)) {
       return deny('git push source denied: ' + r);
     }
     if (colon >= 0) {
@@ -274,10 +352,10 @@ function gitWorktree(rest) {
   if (action === 'list') return allow('git worktree list');
   if (action === 'add') {
     const bi = rest.indexOf('-b');
-    if (bi < 0) return deny('git worktree add requires -b upstream-watch/*');
+    if (bi < 0) return deny('git worktree add requires -b ' + BRANCH_PREFIX + '*');
     const branch = rest[bi + 1] || '';
-    if (!/^upstream-watch\/[A-Za-z0-9._-]+$/.test(branch)) {
-      return deny('worktree branch must be upstream-watch/*');
+    if (!BRANCH_RE.test(branch)) {
+      return deny('worktree branch must be ' + BRANCH_PREFIX + '*');
     }
     if (rest.some((a) => a.startsWith('-') && a !== '-b' && a !== '--no-track')) {
       return deny('git worktree add flag denied');
@@ -289,10 +367,10 @@ function gitWorktree(rest) {
     const pathArg = positional[0];
     const base = positional[1];
     if (!pathArg || !under(REAL_WORKTREES, pathArg)) {
-      return deny('worktree path must be inside .agents/upstream-watch/worktrees');
+      return deny('worktree path must be inside the runtime worktrees directory');
     }
     if (/\s/.test(pathArg)) return deny('worktree path with whitespace denied');
-    if (base !== 'origin/main') return deny('worktree base must be origin/main');
+    if (base !== BASE_BRANCH) return deny('worktree base must be ' + BASE_BRANCH);
     return allow('git worktree add');
   }
   if (action === 'remove') {
@@ -323,7 +401,7 @@ function gitApply(args) {
   // worktree add/remove validate their own target path and branch, so -C is optional.
   if (sub === 'worktree') return gitWorktree(rest);
   if (!wt) return deny('git ' + (sub || '(none)') + ' requires -C <worktree>');
-  if (!under(REAL_WORKTREES, wt)) return deny('git -C must be inside worktrees');
+  if (!inOwnWorktree(wt)) return deny('git -C must be the apply worktree');
 
   if (sub === 'add') return gitAdd(rest, wt);
   if (sub === 'commit') return gitCommit(rest);
@@ -401,9 +479,12 @@ const NPM_SAFE_FLAGS = [
   '--save-exact', '--no-save', '-D', '--save-dev', '--save-prod',
   '--save-optional', '--save-peer',
 ];
-const NPM_RUN_SCRIPTS = new Set([
-  'lint', 'type-check', 'test', 'test:coverage', 'build', 'format',
-]);
+function worktreeSubdirOk(p, sub) {
+  if (!under(REAL_WORKTREES, p)) return false;
+  const rel = path.relative(REAL_WORKTREES, real(p)).split(path.sep);
+  if (rel.length < 2) return false;
+  return rel.slice(1).join('/') === sub;
+}
 
 function npmApply(args) {
   let prefix = null;
@@ -430,8 +511,10 @@ function npmApply(args) {
     rest.push(a);
   }
 
-  if (!prefix) return deny('npm requires --prefix <worktree>/client');
-  if (!under(REAL_WORKTREES, prefix)) return deny('npm --prefix must be inside worktrees');
+  if (!prefix) return deny('npm requires --prefix <worktree>/' + NPM_WORKDIR);
+  if (!worktreeSubdirOk(prefix, NPM_WORKDIR) || !inOwnWorktree(prefix)) {
+    return deny('npm --prefix must be <apply worktree>/' + NPM_WORKDIR);
+  }
 
   const sub = rest[0];
   const specs = rest.slice(1);
@@ -441,13 +524,13 @@ function npmApply(args) {
 
   if (sub === 'ci' || sub === 'install' || sub === 'update') {
     if (!cache) return deny('npm ' + sub + ' requires --cache inside the worktree');
-    if (!under(REAL_WORKTREES, cache)) return deny('npm --cache must be inside worktrees');
+    if (!inOwnWorktree(cache)) return deny('npm --cache must be inside the apply worktree');
     if (!ignoreScripts) {
       return deny('npm ' + sub + ' requires --ignore-scripts (no dependency lifecycle code on the host)');
     }
   }
-  if (registry && registry !== 'https://registry.npmjs.org' && registry !== 'https://registry.npmjs.org/') {
-    return deny('npm --registry must be the official registry');
+  if (registry && registry.replace(/\/+$/, '') !== NPM_REGISTRY) {
+    return deny('npm --registry must be ' + NPM_REGISTRY);
   }
 
   if (sub === 'ci') {
@@ -465,7 +548,7 @@ function npmApply(args) {
   if (sub === 'test') return allow('npm test');
 
   const script = specs[0];
-  if (!NPM_RUN_SCRIPTS.has(script)) {
+  if (!NPM_SCRIPTS.has(script)) {
     return deny('npm run script denied: ' + (script || '(none)'));
   }
   return allow('npm run ' + script);
@@ -493,7 +576,9 @@ function goRead(args) {
 function goApply(args) {
   if (args[0] !== '-C') return deny('go requires -C <worktree>/go');
   const wt = args[1];
-  if (!wt || !under(REAL_WORKTREES, wt)) return deny('go -C must be inside worktrees');
+  if (!wt || !worktreeSubdirOk(wt, GO_WORKDIR) || !inOwnWorktree(wt)) {
+    return deny('go -C must be <apply worktree>/' + GO_WORKDIR);
+  }
   const sub = args[2];
   const rest = args.slice(3);
 
@@ -773,6 +858,17 @@ function reportRel(p) {
   return path.relative(REAL_REPORTS, real(p)).split(path.sep).join('/');
 }
 
+// The single worktree this apply run owns, if the launcher declared one.
+const APPLY_WORKTREE = process.env.UW_APPLY_WORKTREE ? real(process.env.UW_APPLY_WORKTREE) : '';
+
+function inOwnWorktree(p) {
+  const r = real(p);
+  if (!under(REAL_WORKTREES, r)) return false;
+  // Fail closed: the apply launcher must declare the one worktree this run owns.
+  if (!APPLY_WORKTREE) return false;
+  return r === APPLY_WORKTREE || r.startsWith(APPLY_WORKTREE + path.sep);
+}
+
 function worktreeInner(p) {
   const rel = path.relative(REAL_WORKTREES, real(p)).split(path.sep).join('/');
   const parts = rel.split('/');
@@ -788,10 +884,7 @@ function writable(kind, p) {
     if (under(REAL_WORKTREES, r)) {
       const inner = worktreeInner(r);
       if (!inner) return false;
-      if (inner.startsWith('.github/') || inner.startsWith('data/') || inner.startsWith('go/build/')) return false;
-      if (inner === 'go/Dockerfile' || inner === 'docker-compose.yml' || inner === 'docker-compose.yaml') return false;
-      if (/(^|\/)\.env(\.|$)/.test(inner)) return false;
-      return true;
+      return !protectedRel(inner);
     }
     if (!under(REAL_REPORTS, r)) return false;
     const rel = reportRel(r);
@@ -825,14 +918,6 @@ function writable(kind, p) {
 
 /* ---------------------------------------------------------------- web */
 
-const ACTIVITY_HOSTS = new Set([
-  'ak.hypergryph.com', 'www.ak.hypergryph.com', 'prts.wiki', 'www.prts.wiki',
-]);
-const RESEARCH_HOSTS = new Set([
-  'github.com', 'raw.githubusercontent.com', 'www.npmjs.com',
-  'registry.npmjs.org', 'pkg.go.dev', 'proxy.golang.org', 'maa.plus', 'docs.maa.plus',
-]);
-
 function hostAllowed(url, hosts) {
   try {
     const u = new URL(String(url || ''));
@@ -845,6 +930,7 @@ function hostAllowed(url, hosts) {
 /* -------------------------------------------------------------- decide */
 
 function decide(kind, tool, ti) {
+  if (CONFIG_ERROR) return deny('profile error: ' + (CONFIG_ERROR.message || 'invalid profile'));
   if (tool === 'TodoWrite') return allow('todo state');
 
   if (tool === 'Read') {

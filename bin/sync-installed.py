@@ -13,12 +13,20 @@ import re
 import subprocess
 from pathlib import Path
 
-ROOT = Path('/Users/miaopasi/La-pluma')
-WATCH = ROOT / '.agents' / 'upstream-watch'
-STATE = WATCH / 'state.json'
-TARGETS = WATCH / 'targets.json'
-CLIENT_LOCK = ROOT / 'client' / 'package-lock.json'
-GO_MOD = ROOT / 'go' / 'go.mod'
+ROOT = Path(os.environ['UW_PROJECT_ROOT']).resolve()
+RUNTIME = Path(os.environ['UW_RUNTIME_ROOT']).resolve()
+PROFILE = Path(os.environ['UW_PROFILE_JSON']).resolve()
+STATE = RUNTIME / 'state.json'
+TARGETS = RUNTIME / 'targets.json'
+def _pm() -> dict:
+    try:
+        return json.loads(PROFILE.read_text(encoding='utf-8')).get('packageManagers') or {}
+    except Exception:
+        return {}
+
+_PM = _pm()
+CLIENT_LOCK = ROOT / (_PM.get('npm') or {}).get('lockfile', 'client/package-lock.json')
+GO_MOD = ROOT / (_PM.get('go') or {}).get('manifest', 'go/go.mod')
 SCRCPY_SESSION = ROOT / 'go' / 'internal' / 'infra' / 'scrcpy' / 'session.go'
 
 

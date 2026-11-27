@@ -3,8 +3,14 @@
 # launchd 每天 09:07 调用；也可手动运行。
 set -euo pipefail
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+uw_ensure_runtime
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+
 STATE="$WATCH_DIR/state.json"
 GROUPS_FILE="$WATCH_DIR/groups.json"
 LOG_DIR="$WATCH_DIR/logs"
@@ -44,8 +50,8 @@ fi
 # state.json 的 installed 只是基线；每次巡检前从 lockfile/go.mod/maa version
 # 重新同步，避免 pinned 工具（MaaCore / scrcpy）和已合并的依赖被重复报告。
 git -C "$ROOT" fetch origin main >> "$LOG" 2>&1 || log "WARN: fetch origin main 失败，sync 回退本地 checkout"
-bash "$WATCH_DIR/bin/sync-local-main.sh" >> "$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
-python3 "$WATCH_DIR/bin/sync-installed.py" >> "$LOG" 2>&1 || log "WARN: installed 同步失败"
+bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >> "$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >> "$LOG" 2>&1 || log "WARN: installed 同步失败"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
   '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"
@@ -182,12 +188,12 @@ for GID in "${GROUP_IDS[@]}"; do
     MISSING_GROUPS=$((MISSING_GROUPS + 1))
     BAD_GROUPS=$((BAD_GROUPS + 1))
     log "WARN: $REPORT_FILE 缺失"
-    bash "$WATCH_DIR/bin/notify.sh" "上游巡检报告缺失 ${TODAY}" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "上游巡检报告缺失 ${TODAY}" \
       --body "分组 $GID 未产出报告" --sound request || true
   elif ! grep -q '\*\*本轮\*\*' "$REPORT_FILE" || ! grep -q '## 观察中' "$REPORT_FILE"; then
     BAD_GROUPS=$((BAD_GROUPS + 1))
     log "WARN: $REPORT_FILE 缺少本轮/观察中段落"
-    bash "$WATCH_DIR/bin/notify.sh" "上游巡检报告格式异常 ${TODAY}" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "上游巡检报告格式异常 ${TODAY}" \
       --body "分组 $GID 的报告缺少必要段落" --sound request || true
   fi
 done
@@ -228,7 +234,7 @@ jq --arg ts "$STAMP" --arg tab "$TAB_ID" --arg report "$TODAY.md" --arg status "
 
 NEED=$(grep -cE '^### .*\| apply \|' "$REPORT" || true)
 REVIEW=$(grep -cE '^### .*\| review \|' "$REPORT" || true)
-bash "$WATCH_DIR/bin/notify.sh" "上游更新报告 $TODAY" \
+bash "$UW_TOOL_ROOT/bin/notify.sh" "上游更新报告 $TODAY" \
   --body "需要动作 ${NEED:-0} 条，待你决定 ${REVIEW:-0} 条；打开 Upstream Watch tab 直接回复" --sound request || true
 
 log "=== done ==="

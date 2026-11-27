@@ -11,13 +11,19 @@
 
 set -euo pipefail
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+uw_ensure_runtime
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+
 WT="$WATCH_DIR/rollback-worktree"
 LOCK="$WATCH_DIR/.rollback.lock"
 TODAY="$(date +%Y-%m-%d)"
 LOG="$WATCH_DIR/logs/rollback-$TODAY.log"
-SANDBOX_RUN="$WATCH_DIR/bin/sandbox-run.sh"
+SANDBOX_RUN="$UW_TOOL_ROOT/bin/sandbox-run.sh"
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -88,7 +94,7 @@ fi
 if ! git -C "$WT" revert "${REVERT_ARGS[@]}" >>"$LOG" 2>&1; then
   git -C "$WT" revert --abort >>"$LOG" 2>&1 || true
   log "ERROR: revert 冲突，未推送；worktree 保留在 $WT"
-  bash "$WATCH_DIR/bin/notify.sh" "上游回滚失败 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚失败 ${TODAY}" \
     --body "revert $SHORT 冲突" --sound request || true
   exit 1
 fi
@@ -98,13 +104,13 @@ log "已生成回滚提交 ${NEW_SHA}，开始验证"
 FAILED=0
 sandbox_fail() {
   log "ERROR: $*"
-  bash "$WATCH_DIR/bin/notify.sh" "上游回滚被沙箱阻断 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚被沙箱阻断 ${TODAY}" \
     --body "$*" --sound request || true
   exit 1
 }
 [[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
 for _p in local net; do
-  [[ -r "$WATCH_DIR/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+  [[ -r "$UW_TOOL_ROOT/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
 done
 [[ -x "$SANDBOX_RUN" ]] || sandbox_fail 'sandbox-run.sh 不可执行'
 "$SANDBOX_RUN" rollback local /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-run rollback preflight 失败'
@@ -140,7 +146,7 @@ fi
 
 if (( FAILED )); then
   log "ERROR: 回滚验证失败，未推送；worktree 保留在 $WT"
-  bash "$WATCH_DIR/bin/notify.sh" "上游回滚未推送 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚未推送 ${TODAY}" \
     --body "回滚 $SHORT 验证失败，main 未变动" --sound request || true
   exit 1
 fi
@@ -149,20 +155,20 @@ if (( PUSH )); then
   log "验证通过，推送 main（会触发 Docker latest 发布）"
   if ! git -C "$WT" push origin HEAD:main >>"$LOG" 2>&1; then
     log "ERROR: 推送 main 失败"
-    bash "$WATCH_DIR/bin/notify.sh" "上游回滚推送失败 ${TODAY}" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚推送失败 ${TODAY}" \
       --body "回滚 $SHORT 未推送，main 未变动" --sound request || true
     exit 1
   fi
   log "已推送回滚 $NEW_SHA 到 main"
   git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || true
-  bash "$WATCH_DIR/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
-  bash "$WATCH_DIR/bin/notify.sh" "上游已回滚 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游已回滚 ${TODAY}" \
     --body "$SHORT → $NEW_SHA 已推送到 main" --sound request || true
   echo "已回滚 $SHORT → $NEW_SHA 并推送 main。"
   echo "如果不想再次升级该依赖：bash $WATCH_DIR/bin/decide.sh <target> <version> ignore"
 else
   log "彩排通过：${SHORT} → ${NEW_SHA}（未推送）"
-  bash "$WATCH_DIR/bin/notify.sh" "上游回滚彩排通过 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚彩排通过 ${TODAY}" \
     --body "$SHORT → $NEW_SHA 验证通过，未推送" --sound none || true
   echo "验证通过，未推送。结果在 $WT"
   echo "确认后推送：bash $WATCH_DIR/bin/rollback.sh $SHORT --push"

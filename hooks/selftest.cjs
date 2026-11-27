@@ -8,27 +8,37 @@
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+process.env.UPSTREAM_WATCH_PROJECT = process.env.UPSTREAM_WATCH_PROJECT || 'la-pluma-staging';
+const { loadProjectConfig } = require('./lib/project-config.cjs');
+const CFG = loadProjectConfig();
 const HOOKS = __dirname;
-const ROOT = '/Users/miaopasi/La-pluma';
-const WATCH = path.join(ROOT, '.agents/upstream-watch');
-const REPORTS = path.join(WATCH, 'reports');
-const WORKTREES = path.join(WATCH, 'worktrees');
+const ROOT = CFG.projectRoot;
+const WATCH = CFG.runtimeRoot;
+const REPORTS = CFG.paths.reports;
+const WORKTREES = CFG.paths.worktrees;
 const WT = path.join(WORKTREES, 'selftest-wt');
-const WTCLIENT = path.join(WT, 'client');
+const NPM_WORKDIR = (CFG.config.packageManagers.npm || {}).workdir || 'client';
+const GO_WORKDIR = (CFG.config.packageManagers.go || {}).workdir || 'go';
+const WTCLIENT = path.join(WT, NPM_WORKDIR);
 const WTCACHE = path.join(WT, '.npm-cache');
-const SANDBOX_PREFIX = path.join(WATCH, 'bin', 'sandbox-prefix.sh');
+const SANDBOX_PREFIX = path.join(CFG.paths.generated, 'sandbox', 'sandbox-prefix.sh');
 
 let failed = 0;
 let passed = 0;
 
 function call(guard, tool, input, envOverride) {
   const env = { ...process.env };
-  if (guard === 'apply-guard.cjs') env.CLAUDE_CODE_SHELL_PREFIX = SANDBOX_PREFIX;
+  env.UPSTREAM_WATCH_PROJECT = process.env.UPSTREAM_WATCH_PROJECT || 'la-pluma-staging';
+  if (guard === 'apply-guard.cjs') {
+    env.CLAUDE_CODE_SHELL_PREFIX = SANDBOX_PREFIX;
+    env.UW_APPLY_WORKTREE = WT;
+  }
   if (envOverride) Object.assign(env, envOverride);
   const out = spawnSync('node', [path.join(HOOKS, guard)], {
     input: JSON.stringify({ tool_name: tool, tool_input: input }),
     encoding: 'utf8',
     env,
+    cwd: ROOT,
   });
   if (out.status !== 0) return 'CRASH:' + String(out.stderr || '').split('\n')[0];
   try {
@@ -78,7 +88,7 @@ bash(W, 'rg --files client', 'allow');
 bash(W, 'grep -rn foo client', 'allow');
 bash(W, 'ls -la client', 'allow');
 bash(W, 'jq -r .version client/package.json', 'allow');
-bash(W, 'mkdir -p .agents/upstream-watch/reports/x', 'allow');
+bash(W, `mkdir -p ${REPORTS}/x`, 'allow');
 
 bash(W, 'date; sh -c id', 'deny');
 bash(W, 'date && id', 'deny');
@@ -151,12 +161,12 @@ bash(A, `npm install vitest@5.1.2 --prefix ${WTCLIENT} --cache ${WTCACHE}`, 'den
 bash(A, `npm --prefix ${WTCLIENT} run type-check`, 'allow');
 bash(A, `npm --prefix ${WTCLIENT} run test:coverage`, 'allow');
 bash(A, `NODE_OPTIONS=--no-experimental-webstorage npm --prefix ${WTCLIENT} run test`, 'allow');
-bash(A, `go -C ${WT}/go test ./...`, 'allow');
-bash(A, `go -C ${WT}/go vet ./...`, 'allow');
-bash(A, `go -C ${WT}/go build ./...`, 'allow');
-bash(A, `go -C ${WT}/go get github.com/pion/webrtc/v4@v4.2.29`, 'allow');
-bash(A, `go -C ${WT}/go mod tidy`, 'allow');
-bash(A, `go -C ${WT}/go mod download`, 'allow');
+bash(A, `go -C ${WT}/${GO_WORKDIR} test ./...`, 'allow');
+bash(A, `go -C ${WT}/${GO_WORKDIR} vet ./...`, 'allow');
+bash(A, `go -C ${WT}/${GO_WORKDIR} build ./...`, 'allow');
+bash(A, `go -C ${WT}/${GO_WORKDIR} get github.com/pion/webrtc/v4@v4.2.29`, 'allow');
+bash(A, `go -C ${WT}/${GO_WORKDIR} mod tidy`, 'allow');
+bash(A, `go -C ${WT}/${GO_WORKDIR} mod download`, 'allow');
 bash(A, `rg -n foo ${WTCLIENT}`, 'allow');
 bash(A, `ls ${WTCLIENT}`, 'allow');
 bash(A, `mkdir -p ${WT}/reports`, 'allow');

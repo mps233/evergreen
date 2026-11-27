@@ -4,10 +4,14 @@
 # commit, git refuses and we leave the checkout untouched.
 set -u
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
-LOG="$WATCH_DIR/logs/local-sync.log"
-mkdir -p "$WATCH_DIR/logs"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+
+
+LOG="$UW_LOGS/local-sync.log"
+mkdir -p "$UW_LOGS"
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >>"$LOG"; }
 

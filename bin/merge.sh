@@ -8,14 +8,18 @@
 #   - 全部分支合并完只推一次 main，减少触发 Docker 发布的次数。
 set -euo pipefail
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
-STATE="$WATCH_DIR/state.json"
-LOG_DIR="$WATCH_DIR/logs"
-MERGE_WT="$WATCH_DIR/merge-worktree"
-LOCK="$WATCH_DIR/.merge.lock"
 TODAY="$(date +%Y-%m-%d)"
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
+
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/common.sh
+source "$TOOL_ROOT/bin/lib/common.sh"
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+LOG_DIR="$UW_LOGS"
+MERGE_WT="$UW_MERGE_WT"
+STATE="$UW_STATE"
+LOCK="$UW_LOCKS/.merge.lock"
 LOG="$LOG_DIR/merge-$TODAY.log"
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -26,8 +30,6 @@ NO_PUSH=0
 [[ "${1:-}" == "--no-push" ]] && NO_PUSH=1
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 
-# shellcheck source=bin/lib/common.sh
-source "$WATCH_DIR/bin/lib/common.sh"
 
 mkdir -p "$LOG_DIR"
 
@@ -209,11 +211,11 @@ done
 if [[ ${#MERGED[@]} -eq 0 ]]; then
   log "没有成功合并的分支"
   if [[ ${#CONFLICTED[@]} -gt 0 ]]; then
-    bash "$WATCH_DIR/bin/notify.sh" "上游合并不完整 ${TODAY}" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并不完整 ${TODAY}" \
       --body "全部冲突：${CONFLICTED[*]}" --sound request || true
   fi
   if [[ ${#HELD[@]} -gt 0 ]]; then
-    bash "$WATCH_DIR/bin/notify.sh" "上游合并等待视觉确认 ${TODAY}" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并等待视觉确认 ${TODAY}" \
       --body "未合并：${HELD[*]}" --sound request || true
   fi
   exit 0
@@ -230,23 +232,23 @@ FILES="$(git -C "$MERGE_WT" diff --name-only origin/main...HEAD)"
 if printf '%s\n' "$FILES" | grep -qE '^\.github/|^data/|^go/build/|(^|/)\.env|^go/Dockerfile$|^docker-compose\.ya?ml$'; then
   log "ERROR: 改动包含受保护路径，拒绝合并"
   printf '%s\n' "$FILES" | grep -E '^\.github/|^data/|^go/build/|(^|/)\.env|^go/Dockerfile$|^docker-compose\.ya?ml$' | tee -a "$LOG"
-  bash "$WATCH_DIR/bin/notify.sh" "上游合并被拒绝 ${TODAY}" --body "改动包含受保护路径" --sound request || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并被拒绝 ${TODAY}" --body "改动包含受保护路径" --sound request || true
   exit 1
 fi
 
 # 在 merge worktree 里跑完整验证。代码执行统一走 sandbox-run；
 # sandbox 不可用则整轮失败，绝不回退到宿主机直接跑 npm/go。
 log "开始验证合并结果"
-SANDBOX_RUN="$WATCH_DIR/bin/sandbox-run.sh"
+SANDBOX_RUN="$UW_TOOL_ROOT/bin/sandbox-run.sh"
 sandbox_fail() {
   log "ERROR: $*"
-  bash "$WATCH_DIR/bin/notify.sh" "上游合并被沙箱阻断 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并被沙箱阻断 ${TODAY}" \
     --body "$*" --sound request || true
   exit 1
 }
 [[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
 for _p in local net; do
-  [[ -r "$WATCH_DIR/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+  [[ -r "$UW_TOOL_ROOT/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
 done
 [[ -x "$SANDBOX_RUN" ]] || sandbox_fail 'sandbox-run.sh 不可执行'
 "$SANDBOX_RUN" merge local /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-run merge preflight 失败'
@@ -298,20 +300,20 @@ fi
 
 if [[ $FAILED -ne 0 ]]; then
   log "ERROR: 合并后验证失败，不推送 main"
-  bash "$WATCH_DIR/bin/notify.sh" "上游合并未推送 ${TODAY}" --body "验证失败，main 未变动" --sound request || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并未推送 ${TODAY}" --body "验证失败，main 未变动" --sound request || true
   exit 1
 fi
 
 if [[ $NO_PUSH -eq 1 ]]; then
   log "no-push：合并与验证完成，未推送 main（彩排模式）；结果在 $MERGE_WT"
-  bash "$WATCH_DIR/bin/notify.sh" "上游合并彩排完成 ${TODAY}" --body "验证通过，未推送 main" --sound none || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并彩排完成 ${TODAY}" --body "验证通过，未推送 main" --sound none || true
   exit 0
 fi
 
 # 推送 main
 if ! git -C "$MERGE_WT" push origin HEAD:main >>"$LOG" 2>&1; then
   log "ERROR: 推送 main 失败（可能远端已前进），本轮不重试"
-  bash "$WATCH_DIR/bin/notify.sh" "上游合并推送失败 ${TODAY}" --body "main 未变动，请下轮重试" --sound request || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并推送失败 ${TODAY}" --body "main 未变动，请下轮重试" --sound request || true
   exit 1
 fi
 
@@ -320,7 +322,7 @@ log "已推送 main @ $NEW_SHA"
 
 # 主工作区保持最新，否则下一轮巡检会读旧 go.mod/package-lock，产生假更新。
 git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || log "WARN: fetch origin main 失败"
-bash "$WATCH_DIR/bin/sync-local-main.sh" >>"$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
 
 # 标记 JSON 与 decisions，防止下一轮重复合并。每轮记录独立，不覆盖历史。
 for b in "${MERGED[@]}"; do
@@ -402,7 +404,7 @@ MERGE_BODY="${#MERGED[@]} 个分支已合并并推送：${MERGED[*]}"
 if [[ ${#HELD[@]} -gt 0 ]]; then
   MERGE_BODY="${MERGE_BODY}；等待视觉确认：${HELD[*]}"
 fi
-bash "$WATCH_DIR/bin/notify.sh" "上游已合并到 main ${TODAY}" \
+bash "$UW_TOOL_ROOT/bin/notify.sh" "上游已合并到 main ${TODAY}" \
   --body "$MERGE_BODY" --sound request || true
 
 log "=== done ==="

@@ -9,11 +9,12 @@
 set -euo pipefail
 
 REPORT="${1:?用法: classify.sh <报告路径> [decisions路径] [日期]}"
-DECISIONS="${2:-/Users/miaopasi/La-pluma/.agents/upstream-watch/decisions.md}"
+DECISIONS="${2:-${UW_DECISIONS:-$HOME/.local/state/upstream-watch/default/decisions.md}}"
 TODAY="${3:-$(date +%F)}"
 
 python3 - "$REPORT" "$DECISIONS" "$TODAY" <<'PY'
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -21,11 +22,13 @@ from pathlib import Path
 report_path, decisions_path, today = sys.argv[1:4]
 report = Path(report_path).read_text(encoding='utf-8')
 decisions = Path(decisions_path)
-targets_path = Path('/Users/miaopasi/La-pluma/.agents/upstream-watch/targets.json')
-try:
-    targets = json.loads(targets_path.read_text(encoding='utf-8'))
-except Exception:
-    targets = {}
+targets_path = Path(os.environ.get('UW_TARGETS', '')) if os.environ.get('UW_TARGETS') else None
+targets = {}
+if targets_path:
+    try:
+        targets = json.loads(targets_path.read_text(encoding='utf-8'))
+    except Exception:
+        targets = {}
 
 # 不允许自动实施的 target：pinned 工具、vendored 代码、数据源
 DENY = {

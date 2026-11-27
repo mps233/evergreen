@@ -3,8 +3,14 @@
 # 不修改代码，不触发 MAA/ADB/scrcpy，不进 La Pluma 产品。
 set -euo pipefail
 
-ROOT="/Users/miaopasi/La-pluma"
-WATCH_DIR="$ROOT/.agents/upstream-watch"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/context.sh
+source "$TOOL_ROOT/bin/lib/context.sh"
+uw_load_profile
+uw_ensure_runtime
+ROOT="$UW_PROJECT_ROOT"
+WATCH_DIR="$UW_RUNTIME_ROOT"
+
 STATE="$WATCH_DIR/activity-state.json"
 LOG_DIR="$WATCH_DIR/logs"
 TODAY="$(date +%Y-%m-%d)"
@@ -72,7 +78,7 @@ if [[ "$AGENT_STATUS" == "working" ]]; then
 fi
 if [[ "$AGENT_STATUS" == "blocked" ]]; then
   log "活动监测 agent 卡在权限对话框，跳过本轮"
-  bash "$WATCH_DIR/bin/notify.sh" "活动监测需要处理" --body "打开 $TAB_LABEL" --sound request || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "活动监测需要处理" --body "打开 $TAB_LABEL" --sound request || true
   exit 0
 fi
 
@@ -105,11 +111,11 @@ NEED=0
 if [[ -n "${REPORT:-}" && -f "$REPORT" ]]; then
   NEED=$(grep -c '| activity-review |' "$REPORT" || true)
   log "报告：${REPORT}（需要适配 ${NEED:-0} 条）"
-  bash "$WATCH_DIR/bin/notify.sh" "明日方舟活动监测 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "明日方舟活动监测 ${TODAY}" \
     --body "需要适配 ${NEED:-0} 条；报告已生成" --sound request || true
 else
   log "未生成活动报告"
-  bash "$WATCH_DIR/bin/notify.sh" "活动监测未生成报告" --body "查看 $TAB_LABEL" --sound request || true
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "活动监测未生成报告" --body "查看 $TAB_LABEL" --sound request || true
 fi
 
 jq --arg ts "$STAMP" --arg report "${REPORT:-}" --arg status "ok" \
