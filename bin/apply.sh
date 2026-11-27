@@ -1,6 +1,6 @@
 #!/opt/homebrew/bin/bash
 # 上游巡检 · 实施阶段（并行）：对 decisions.md 里标记 apply 的每个 target
-# 开一个独立 worktree + agent，改完跑验证、提交、推送到 upstream-watch/<target>。
+# 开一个独立 worktree + agent，改完跑验证、提交、推送到 $BRANCH_PREFIX<target>。
 set -euo pipefail
 
 TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -16,12 +16,16 @@ LOG_DIR="$WATCH_DIR/logs"
 TODAY="$(date +%Y-%m-%d)"
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
 LOG="$LOG_DIR/apply-$TODAY.log"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
 DECISIONS="${UPSTREAM_DECISIONS_FILE:-$WATCH_DIR/decisions.md}"
 SANDBOX_PREFIX="$UW_GENERATED/sandbox/sandbox-prefix.sh"
 SETTINGS="$UW_GENERATED/settings/apply-settings.json"
 
 export HERDR_ENV=0
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
@@ -127,14 +131,12 @@ fi
 STAMP_SAFE="$(date +%Y%m%d-%H%M%S)"
 APPLIED="$WATCH_DIR/reports/$TODAY-applied-$STAMP_SAFE.md"
 declare -A CATEGORY_TARGETS
-CATEGORY_ORDER=(frontend backend runtime)
+mapfile -t CATEGORY_ORDER < <(uw_cfg '[.ecosystems[]?.category] | map(select(. != null)) | unique | .[]' 2>/dev/null)
+(( ${#CATEGORY_ORDER[@]} )) || CATEGORY_ORDER=(frontend backend runtime)
 for T in "${TARGETS[@]}"; do
-  case "$(target_ecosystem "$T")" in
-    npm|registry) category=frontend ;;
-    go)           category=backend ;;
-    external)     category=runtime ;;
-    *)            category=runtime ;;
-  esac
+  eco="$(target_ecosystem "$T")"
+  category="$(jq -r --arg e "$eco" '.ecosystems[$e].category // "runtime"' "$UW_PROFILE_JSON" 2>/dev/null)"
+  [[ -n "$category" ]] || category=runtime
   if [[ -n "${CATEGORY_TARGETS[$category]:-}" ]]; then
     CATEGORY_TARGETS[$category]="${CATEGORY_TARGETS[$category]},$T"
   else
@@ -160,8 +162,8 @@ if [[ $DRY_RUN -eq 0 ]]; then
       targets_csv="${B#*|}"
       [[ $first -eq 0 ]] && printf ','
       first=0
-      printf '{"batch":"%s","branch":"upstream-watch/%s-%s","targets":[%s]}' \
-        "$name" "$name" "$STAMP_SAFE" \
+      printf '{"batch":"%s","branch":"%s%s-%s","targets":[%s]}' \
+        "$name" "$BRANCH_PREFIX" "$name" "$STAMP_SAFE" \
         "$(printf '%s' "$targets_csv" | awk -F, '{for(i=1;i<=NF;i++){printf "%s\"%s\"", (i>1?",":""), $i}}')"
     done
     printf ']\n'
@@ -174,7 +176,7 @@ log "批次清单：$BATCH_JSON"
 
 if [[ $DRY_RUN -eq 1 ]]; then
   for B in "${BATCHES[@]}"; do
-    printf '  · 批次 %s ← %s，分支 upstream-watch/%s-%s\n' "${B%%|*}" "${B#*|}" "${B%%|*}" "$STAMP_SAFE"
+    printf '  · 批次 %s ← %s，分支 %s%s-%s\n' "${B%%|*}" "${B#*|}" "$BRANCH_PREFIX" "${B%%|*}" "$STAMP_SAFE"
   done
   exit 0
 fi
@@ -198,7 +200,8 @@ mkdir -p "$WATCH_DIR/cache/go-build" "$WATCH_DIR/cache/go-mod" "$WATCH_DIR/cache
 
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 APPLY_TAB="$(uw_cfg .herdr.tabs.apply)"
-CONCURRENCY="$(jq -r '.maxParallel // 4' "$STATE")"
+CONCURRENCY="$(uw_cfg '.modules.apply.maxParallel // empty' 2>/dev/null || true)"
+[[ -n "$CONCURRENCY" ]] || CONCURRENCY="$(jq -r '.maxParallel // 4' "$STATE")"
 MAX_TURNS="$(uw_cfg '.budgets.apply.maxTurns // .herdr.applyMaxTurns // 150')"
 MAX_BUDGET="$(uw_cfg '.budgets.apply.maxBudgetUsd // .herdr.applyMaxBudgetUsd // 6')"
 
@@ -232,7 +235,7 @@ for idx in "${!BATCHES[@]}"; do
   SAFE="$BATCH_NAME"
   AGENT="$(uw_cfg .herdr.applyAgentPrefix)-$BATCH_NAME"
   WT="$WATCH_DIR/worktrees/$BATCH_NAME-$STAMP_SAFE"
-  BRANCH="upstream-watch/$BATCH_NAME-$STAMP_SAFE"
+  BRANCH="$BRANCH_PREFIX$BATCH_NAME-$STAMP_SAFE"
 
   (
     set -e
@@ -280,7 +283,7 @@ PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/apply.md。本轮参数：
 - facts：$UW_GENERATED/facts.md
 ${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 裁决：$WATCH_DIR/decisions.md（只看这些 target 的 apply 行）
-- 先读完整 prompts/apply.md，再执行；只在 worktree 改代码，不碰主工作区/main，不改 .github/data/.env。
+- 先读完整 prompts/apply.md，再执行；只在 worktree 改代码，不碰主工作区/$BASE，不改 profile 的受保护路径。
 "
 
     if herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 7200000 >>"$LOG" 2>&1; then
@@ -335,7 +338,7 @@ else
   rm -f "$STATE.tmp"
 fi
 
-BRANCHES="$(git -C "$ROOT" branch --list 'upstream-watch/*' --format='%(refname:short)' | tr '\n' ' ')"
+BRANCHES="$(git -C "$ROOT" branch --list "$BRANCH_PREFIX*" --format='%(refname:short)' | tr '\n' ' ')"
 bash "$UW_TOOL_ROOT/bin/notify.sh" "上游升级已完成 $TODAY" \
   --body "分支：${BRANCHES:-无}" --sound request || true
 

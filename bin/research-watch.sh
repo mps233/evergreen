@@ -19,7 +19,7 @@ LOG="$LOG_DIR/research-$TODAY.log"
 REPORT="$WATCH_DIR/reports/research-$TODAY.md"
 
 export HERDR_ENV=0
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
@@ -109,10 +109,13 @@ if [[ -z "$AGENT_STATUS" ]]; then
 fi
 
 APPEND_PROMPT="$(uw_cfg '.modules.research.appendPrompt // ""')"
+if [[ -n "$APPEND_PROMPT" && "$APPEND_PROMPT" != /* ]]; then APPEND_PROMPT="$UW_PROFILE_HOME/$APPEND_PROMPT"; fi
 PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/research.md。本轮参数：
 - 焦点：${FOCUS}
 - 日期：${TODAY}
 - 报告：${REPORT}
+- facts：$UW_GENERATED/facts.md
+${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 状态：${STATE}
 - 先读完整 prompts/research.md，再执行；只读，只写研究报告/状态；不安装、不改代码。
 "

@@ -1,5 +1,5 @@
 #!/opt/homebrew/bin/bash
-# 每日流水线：巡检 → 自动分类 → 实施已有裁决 → 合并 main。
+# 每日流水线：巡检 → 自动分类 → 实施已有裁决 → 合并 baseBranch。
 # launchd 每天 09:07 调用。
 #
 # 需要你决定的条目由巡检 agent 在 Upstream Watch tab 直接问你；
@@ -18,8 +18,13 @@ WATCH_DIR="$UW_RUNTIME_ROOT"
 STATE="$WATCH_DIR/state.json"
 LOG_DIR="$WATCH_DIR/logs"
 TODAY="$(date +%Y-%m-%d)"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
+
 LOG="$LOG_DIR/daily-$TODAY.log"
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 mkdir -p "$LOG_DIR"
 echo "[$(date +%H:%M:%S)] daily start" | tee -a "$LOG"
@@ -72,7 +77,7 @@ fi
 step 合并 "$UW_TOOL_ROOT/bin/merge.sh"
 
 # 收尾时再同步一次：merge 可能刚推完，或在别的流程里推过。
-git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || true
+git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || true
 bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
 python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >>"$LOG" 2>&1 || true
 

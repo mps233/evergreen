@@ -1,6 +1,6 @@
 #!/opt/homebrew/bin/bash
-# 明日方舟活动监测：独立的本地工作流，只读上游数据并出报告。
-# 不修改代码，不触发 MAA/ADB/scrcpy，不进 La Pluma 产品。
+# Activity watch: optional read-only upstream module.
+# Never changes code or triggers device/account side effects.
 set -euo pipefail
 
 TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -19,7 +19,7 @@ LOG="$LOG_DIR/activity-$TODAY.log"
 REPORT="$WATCH_DIR/reports/activity-$TODAY.md"
 
 export HERDR_ENV=0
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
@@ -104,11 +104,14 @@ if [[ -z "$AGENT_STATUS" ]]; then
 fi
 
 APPEND_PROMPT="$(uw_cfg '.modules.activity.appendPrompt // ""')"
+if [[ -n "$APPEND_PROMPT" && "$APPEND_PROMPT" != /* ]]; then APPEND_PROMPT="$UW_PROFILE_HOME/$APPEND_PROMPT"; fi
 PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/activity.md。本轮参数：
 - 日期：${TODAY}
 - 报告：${REPORT}
+- facts：$UW_GENERATED/facts.md
+${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 状态：${STATE}
-- 先读完整 prompts/activity.md，再执行；只读，只写活动报告/状态；不运行 MAA/ADB/scrcpy、不改代码。
+- 先读完整 prompts/activity.md，再执行；只读，只写活动报告/状态；不运行设备/账号副作用、不改代码。
 "
 if ! herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 1800000 >>"$LOG" 2>&1; then
   log "活动监测 agent 结束但状态非 done"
@@ -122,7 +125,7 @@ NEED=0
 if [[ -n "${REPORT:-}" && -f "$REPORT" ]]; then
   NEED=$(grep -c '| activity-review |' "$REPORT" || true)
   log "报告：${REPORT}（需要适配 ${NEED:-0} 条）"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "明日方舟活动监测 ${TODAY}" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.activityTitle // (.displayName + " 活动监测")') ${TODAY}" \
     --body "需要适配 ${NEED:-0} 条；报告已生成" --sound request || true
 else
   log "未生成活动报告"

@@ -146,7 +146,10 @@ render_facts() {
     echo
     echo "- projectRoot: \`$UW_PROJECT_ROOT\`"
     echo "- runtimeRoot: \`$UW_RUNTIME_ROOT\`"
-    echo "- baseBranch: \`$(uw_cfg .git.baseBranch)\`  branchPrefix: \`$(uw_cfg .git.branchPrefix)\`"
+    echo "- remote: \`$(uw_git_remote)\`  baseBranch: \`$(uw_git_base)\`  branchPrefix: \`$(uw_branch_prefix)\`"
+    echo "- commitAttribution: \`$(uw_cfg '.git.commitAttribution // ""')\`"
+    echo "- protectedPaths: $(uw_cfg '.git.protectedPaths // [] | join(", ")')"
+    echo "- sensitivePaths: $(uw_cfg '.policy.sensitivePaths // [] | join(", ")')"
     echo "- searchRoots: $(uw_cfg '.policy.searchRoots | join(", ")')"
     for pm in npm go; do
       local wd; wd="$(uw_cfg ".packageManagers.$pm.workdir // empty")"
@@ -158,12 +161,12 @@ render_facts() {
     echo
     echo "## verify steps"
     echo
-    echo '| name | profile | cmd |'
-    echo '| --- | --- | --- |'
+    echo '| name | profile | env | cmd |'
+    echo '| --- | --- | --- | --- |'
     local n i
     n="$(uw_cfg '.verify.merge | length')"
     for ((i = 0; i < n; i++)); do
-      echo "| $(uw_cfg ".verify.merge[$i].name") | $(uw_cfg ".verify.merge[$i].profile") | \`$(uw_cfg ".verify.merge[$i].cmd | join(\" \")")\` |"
+      echo "| $(uw_cfg ".verify.merge[$i].name") | $(uw_cfg ".verify.merge[$i].profile") | $(uw_cfg ".verify.merge[$i].env // {} | to_entries | map(.key + \"=\" + .value) | join(\" \")") | \`$(uw_cfg ".verify.merge[$i].cmd | join(\" \")")\` |"
     done
   } > "$out.tmp"
   mv "$out.tmp" "$out"; chmod 600 "$out"

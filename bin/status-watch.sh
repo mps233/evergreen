@@ -9,10 +9,11 @@
 
 set -uo pipefail
 
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
+BASE_REF="$(uw_base_ref)"
 
 LOG="$WATCH_DIR/logs/status-watch-$TODAY.log"
 ALERT_STATE="$WATCH_DIR/.status-alert.json"
@@ -48,22 +49,23 @@ count_section() {
 }
 
 REVIEW="$(count_section '待决定（review 尚无裁决）' '待实施（最新裁决为 apply）')"
-APPLY="$(count_section '待实施（最新裁决为 apply）' '待合并（status=ok 且尚未进入 origin/main）')"
-MERGE="$(count_section '待合并（status=ok 且尚未进入 origin/main）')"
+APPLY="$(count_section '待实施（最新裁决为 apply）' "待合并（status=ok 且尚未进入 ${BASE_REF}）")"
+MERGE="$(count_section "待合并（status=ok 且尚未进入 ${BASE_REF}）")"
 REASONS="$(printf '%s\n' "$STATUS_OUT" | grep -E '^(WARN|FAIL)' | head -4 | tr '\n' '；' | cut -c1-180)"
 
+TITLE_PREFIX="$(uw_cfg '.notifications.statusTitle // .notifications.titlePrefix // "上游维护"')"
 if (( RC == 2 )); then
   LABEL="FAIL"
-  TITLE="上游维护 FAIL"
+  TITLE="$TITLE_PREFIX FAIL"
 elif (( RC == 1 )); then
   LABEL="WARN"
-  TITLE="上游维护 WARN"
+  TITLE="$TITLE_PREFIX WARN"
 elif (( REVIEW + APPLY + MERGE > 0 )); then
   LABEL="PENDING"
-  TITLE="上游维护有待办"
+  TITLE="$TITLE_PREFIX 有待办"
 else
   LABEL="OK"
-  TITLE="上游维护"
+  TITLE="$TITLE_PREFIX"
 fi
 
 ALERT=0
@@ -118,7 +120,7 @@ if (( ALERT )); then
     && mv "$ALERT_STATE.tmp" "$ALERT_STATE"
 else
   if [[ "$PREV_ALERTED" == "true" ]]; then
-    bash "$DIR/notify.sh" "上游维护已恢复" --body "status.sh 当前为 OK" --sound none || true
+    bash "$DIR/notify.sh" "$TITLE_PREFIX 已恢复" --body "status.sh 当前为 OK" --sound none || true
     log "状态恢复，已通知"
   else
     log "状态 OK"

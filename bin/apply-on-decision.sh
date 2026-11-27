@@ -16,9 +16,14 @@ DECISIONS="$WATCH_DIR/decisions.md"
 STATE="$WATCH_DIR/state.json"
 LOG_DIR="$WATCH_DIR/logs"
 TODAY="$(date +%Y-%m-%d)"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
+
 LOG="$LOG_DIR/apply-trigger-$TODAY.log"
 
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 mkdir -p "$LOG_DIR"
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
@@ -71,7 +76,7 @@ for pass in 1 2 3; do
     break
   fi
   # 用户在批次执行期间可能又追加了裁决；刷新基线后检查下一轮。
-  git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || log "WARN: fetch origin main 失败"
+  git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || log "WARN: fetch origin main 失败"
   python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >>"$LOG" 2>&1 || log "installed 同步失败"
 
   # 只有用户在批次执行期间又追加了新的裁决，才进入下一轮。同一行 apply

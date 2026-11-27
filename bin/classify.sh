@@ -9,7 +9,7 @@
 set -euo pipefail
 
 REPORT="${1:?用法: classify.sh <报告路径> [decisions路径] [日期]}"
-DECISIONS="${2:-${UW_DECISIONS:-$HOME/.local/state/upstream-watch/default/decisions.md}}"
+DECISIONS="${2:-${UW_DECISIONS:?UW_DECISIONS not set; run through bin/daily.sh or export it}}"
 TODAY="${3:-$(date +%F)}"
 
 python3 - "$REPORT" "$DECISIONS" "$TODAY" <<'PY'

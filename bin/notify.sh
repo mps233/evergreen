@@ -5,7 +5,16 @@
 
 set -u
 
-title="${1:-La Pluma 上游维护}"
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+if ! declare -F uw_cfg >/dev/null 2>&1; then
+  # shellcheck source=bin/lib/context.sh
+  source "$TOOL_ROOT/bin/lib/context.sh"
+  uw_load_profile
+fi
+CHANNELS="$(uw_cfg '.notifications.channels // [] | join(" ")' 2>/dev/null || true)"
+want_channel() { [[ -z "$CHANNELS" || " $CHANNELS " == *" $1 "* ]]; }
+
+title="${1:-$(uw_cfg '.notifications.titlePrefix // "upstream-watch"' 2>/dev/null || echo upstream-watch)}"
 shift || true
 body=""
 dry_run=0
@@ -31,7 +40,7 @@ if (( dry_run )); then
   exit 0
 fi
 
-if command -v herdr >/dev/null 2>&1; then
+if want_channel herdr && command -v herdr >/dev/null 2>&1; then
   out="$(herdr notification show "$title" --body "$body" --sound request 2>&1 || true)"
   if [[ "$out" == *'"shown":true'* ]]; then
     exit 0
@@ -40,13 +49,13 @@ if command -v herdr >/dev/null 2>&1; then
   # to the macOS channels instead of silently dropping the notification.
 fi
 
-if command -v osascript >/dev/null 2>&1; then
+if want_channel osascript && command -v osascript >/dev/null 2>&1; then
   if osascript -e "display notification \"$(escape_applescript "$body")\" with title \"$(escape_applescript "$title")\"" >/dev/null 2>&1; then
     exit 0
   fi
 fi
 
-if command -v terminal-notifier >/dev/null 2>&1; then
+if want_channel terminal-notifier && command -v terminal-notifier >/dev/null 2>&1; then
   if terminal-notifier -title "$title" -message "$body" >/dev/null 2>&1; then
     exit 0
   fi

@@ -9,7 +9,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 mkdir -p "$TMP/runtime/reports"
 export UW_PROFILE_JSON="$TOOL_ROOT/profiles/examples/la-pluma.json"
-export UW_PROJECT_ROOT="/Users/miaopasi/La-pluma"
+export UW_PROJECT_ROOT="$TOOL_ROOT"
 export UW_RUNTIME_ROOT="$TMP/runtime"
 export UW_REPORTS="$TMP/runtime/reports"
 export UW_STATE="$TMP/runtime/state.json"
@@ -33,6 +33,7 @@ printf '%s\n' '- lucide | 1.81.0 | review | 建议 Y' > "$TMP/runtime/decisions-
 printf '%s\n' '### vite 8.3.8 → 8.4.0 — adopt（S） | review |' > "$TMP/runtime/reports/$TODAY.md"
 printf '{"enabled":true,"autoApply":false,"autoMergeToMain":false,"lastRun":{},"targets":{}}\n' > "$TMP/runtime/state.json"
 
+PINNED_TARGET="$(jq -r '.policy.denyAutoApply[0] // "pinned-tool"' "$UW_PROFILE_JSON")"
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); }
 bad()  { FAIL=$((FAIL + 1)); printf 'FAIL  %s\n' "$1"; }
@@ -48,9 +49,9 @@ ok_run 'decide N' "$TOOL_ROOT/bin/decide.sh" vite 8.4.0 N "不升"
 has 'N->ignore' "$UW_DECISIONS" '| vite | 8.4.0 | ignore |'
 ok_run 'decide V' "$TOOL_ROOT/bin/decide.sh" lucide 1.82.0 V "已检查"
 has 'V->visual-ok' "$UW_DECISIONS" '| lucide | 1.82.0 | visual-ok |'
-ok_run 'decide M' "$TOOL_ROOT/bin/decide.sh" MaaCore 6.23.2 M "已处理"
-has 'M->manual' "$UW_DECISIONS" '| MaaCore | 6.23.2 | manual |'
-fail_run 'pinned apply refused' "$TOOL_ROOT/bin/decide.sh" MaaCore 6.23.2 apply
+ok_run 'decide M' "$TOOL_ROOT/bin/decide.sh" "$PINNED_TARGET" 6.23.2 M "已处理"
+has 'M->manual' "$UW_DECISIONS" "| $PINNED_TARGET | 6.23.2 | manual |"
+fail_run 'pinned apply refused' "$TOOL_ROOT/bin/decide.sh" "$PINNED_TARGET" 6.23.2 apply
 fail_run 'unknown target refused' "$TOOL_ROOT/bin/decide.sh" nope Y
 
 BEFORE="$(wc -l < "$UW_DECISIONS")"

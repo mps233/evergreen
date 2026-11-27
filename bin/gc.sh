@@ -8,21 +8,27 @@
 #   bash bin/gc.sh --days 0 --apply
 #   bash bin/gc.sh --log-days 7 --apply
 #
-# Only worktrees whose HEAD is already an ancestor of origin/main are removed.
+# Only worktrees whose HEAD is already an ancestor of the profile base ref are removed.
 # Unmerged worktrees are always kept. Remote branches are never deleted.
 
 set -uo pipefail
 
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+NPM_WORKDIR="$(uw_cfg '.packageManagers.npm.workdir // "client"')"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
 
 LOG="$WATCH_DIR/logs/gc-$TODAY.log"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
+
 mkdir -p "$WATCH_DIR/logs"
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 
-DAYS=1
+DAYS="$(uw_cfg '.modules.gc.days // 1' 2>/dev/null || echo 1)"
 LOG_DAYS=14
 APPLY=0
 if [[ "$(uw_cfg 'if .modules.gc.enabled == null then true else .modules.gc.enabled end')" != "true" ]]; then
@@ -85,8 +91,8 @@ while IFS= read -r path; do
     KEPT=$((KEPT + 1))
     continue
   fi
-  if ! git -C "$path" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
-    log "保留 $(basename "$path")（HEAD 不在 origin/main，可能未合并）"
+  if ! git -C "$path" merge-base --is-ancestor HEAD "$BASE_REF" 2>/dev/null; then
+    log "保留 $(basename "$path")（HEAD 不在 $BASE_REF，可能未合并）"
     KEPT=$((KEPT + 1))
     continue
   fi
@@ -94,7 +100,7 @@ while IFS= read -r path; do
   if (( APPLY )); then
     if git -C "$ROOT" worktree remove --force "$path" >>"$LOG" 2>&1; then
       log "移除 worktree $(basename "$path")"
-      if [[ "$BRANCH" == upstream-watch/* ]]; then
+      if [[ "$BRANCH" == "$BRANCH_PREFIX"* ]]; then
         git -C "$ROOT" branch -d "$BRANCH" >>"$LOG" 2>&1 || true
       fi
       REMOVED=$((REMOVED + 1))
@@ -115,15 +121,15 @@ if (( APPLY )); then
   while IFS= read -r branch; do
     [[ -n "$branch" ]] || continue
     git -C "$ROOT" branch -d "$branch" >>"$LOG" 2>&1 || true
-  done < <(git -C "$ROOT" branch --merged origin/main --format='%(refname:short)' 'upstream-watch/*' 2>/dev/null)
+  done < <(git -C "$ROOT" branch --merged "$BASE_REF" --format='%(refname:short)' "$BRANCH_PREFIX*" 2>/dev/null)
 fi
 
 # merge-worktree 的依赖缓存可以随时重建；无 merge 锁时删除。
-MERGE_CACHE_MB="$(du -sm "$WATCH_DIR/merge-worktree/client/node_modules" "$WATCH_DIR/merge-worktree/.npm-cache" 2>/dev/null | awk '{s+=$1} END{print s+0}')"
+MERGE_CACHE_MB="$(du -sm "$WATCH_DIR/merge-worktree/$NPM_WORKDIR/node_modules" "$WATCH_DIR/merge-worktree/.npm-cache" 2>/dev/null | awk '{s+=$1} END{print s+0}')"
 if [[ -d "$WATCH_DIR/.merge.lock" ]]; then
   log "merge 正在运行，跳过 merge-worktree 缓存清理"
 elif (( APPLY )); then
-  rm -rf "$WATCH_DIR/merge-worktree/client/node_modules" "$WATCH_DIR/merge-worktree/.npm-cache"
+  rm -rf "$WATCH_DIR/merge-worktree/$NPM_WORKDIR/node_modules" "$WATCH_DIR/merge-worktree/.npm-cache"
   log "清理 merge-worktree 依赖缓存（${MERGE_CACHE_MB}MB）"
 else
   log "将清理 merge-worktree 依赖缓存（${MERGE_CACHE_MB}MB）"

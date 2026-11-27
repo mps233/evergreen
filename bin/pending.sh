@@ -1,12 +1,17 @@
 #!/opt/homebrew/bin/bash
 # Show what actually needs a human: pending review items, queued applies,
-# stale apply decisions and branches that are not on main yet.
+# stale apply decisions and branches that are not on the base ref yet.
 # Read-only. Safe to run at any time.
 
 set -uo pipefail
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
+
 
 seen="$(mktemp -t upstream-pending)"
 trap 'rm -f "$seen"' EXIT
@@ -61,15 +66,15 @@ while IFS=$'\t' read -r target version action date; do
 done < <(latest_decision_tsv)
 [[ $apply_count -eq 0 ]] && printf '  无\n'
 
-printf '\n待合并（status=ok 且尚未进入 origin/main）\n'
+printf '\n待合并（status=ok 且尚未进入 %s）\n' "$BASE_REF"
 while IFS=$'\t' read -r branch detail; do
   [[ -n "$branch" ]] || continue
-  if ! git -C "$ROOT" rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null; then
+  if ! git -C "$ROOT" rev-parse --verify --quiet "refs/remotes/$REMOTE/$branch" >/dev/null; then
     printf '  - %s  （远端分支不存在）\n' "$branch"
     merge_count=$((merge_count + 1))
     continue
   fi
-  if git -C "$ROOT" merge-base --is-ancestor "origin/$branch" origin/main 2>/dev/null; then
+  if git -C "$ROOT" merge-base --is-ancestor "$REMOTE/$branch" "$BASE_REF" 2>/dev/null; then
     continue
   fi
   skipped=""

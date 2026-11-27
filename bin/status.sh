@@ -6,6 +6,11 @@ set -uo pipefail
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
+
 
 WARNINGS=0
 FAILURES=0
@@ -124,18 +129,18 @@ fi
 
 # --- local main vs origin ---------------------------------------------------
 LOCAL_SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')"
-REMOTE_SHA="$(git -C "$ROOT" rev-parse --short origin/main 2>/dev/null || echo '?')"
-COUNTS="$(git -C "$ROOT" rev-list --left-right --count HEAD...origin/main 2>/dev/null || echo '0	0')"
+REMOTE_SHA="$(git -C "$ROOT" rev-parse --short "$BASE_REF" 2>/dev/null || echo '?')"
+COUNTS="$(git -C "$ROOT" rev-list --left-right --count HEAD..."$BASE_REF" 2>/dev/null || echo '0	0')"
 AHEAD="$(printf '%s' "$COUNTS" | awk '{print $1}')"
 BEHIND="$(printf '%s' "$COUNTS" | awk '{print $2}')"
 [[ "$AHEAD" =~ ^[0-9]+$ ]] || AHEAD=0
 [[ "$BEHIND" =~ ^[0-9]+$ ]] || BEHIND=0
 if (( BEHIND > 0 )); then
-  warn "本地 main 落后 origin/main $BEHIND 个提交（$LOCAL_SHA → ${REMOTE_SHA}，可运行 bin/sync-local-main.sh）"
+  warn "本地 main 落后 $BASE_REF $BEHIND 个提交（$LOCAL_SHA → ${REMOTE_SHA}，可运行 bin/sync-local-main.sh）"
 elif (( AHEAD > 0 )); then
   info "本地 main 有 $AHEAD 个未推送提交（$LOCAL_SHA vs ${REMOTE_SHA}）"
 else
-  ok "本地 main 与 origin/main 一致（${LOCAL_SHA}）"
+  ok "本地 main 与 $BASE_REF 一致（${LOCAL_SHA}）"
 fi
 
 # --- locks ------------------------------------------------------------------

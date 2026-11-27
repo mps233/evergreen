@@ -1,11 +1,11 @@
 #!/opt/homebrew/bin/bash
-# 合并阶段：把本轮 apply 产生的 upstream-watch/<target> 分支合并到 main。
+# 合并阶段：把本轮 apply 产生的 branchPrefix 分支合并到 baseBranch。
 # 在专用 merge worktree 里合并与验证，完全不碰主工作区；全部通过才推 main。
 #
 # 设计原则：
 #   - 只合并本轮新产出、JSON 记录 status=ok、且尚未合并的分支。
 #   - 一次合并一个分支；冲突或验证失败立即中止，不推送。
-#   - 全部分支合并完只推一次 main，减少触发 Docker 发布的次数。
+#   - 全部分支合并完只推一次 baseBranch，减少触发 Docker 发布的次数。
 set -euo pipefail
 
 TODAY="$(date +%Y-%m-%d)"
@@ -21,8 +21,13 @@ MERGE_WT="$UW_MERGE_WT"
 STATE="$UW_STATE"
 LOCK="$UW_LOCKS/.merge.lock"
 LOG="$LOG_DIR/merge-$TODAY.log"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
 
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
 NO_PUSH=0
@@ -54,17 +59,19 @@ fi
 # 收集候选：status=ok 且未 merged。
 # 多个分支改同一文件（如 client/package-lock.json）会互相冲突，
 # 因此按 impact 分组：同一文件组内只取一个分支，全部失败时记录并跳过。
-# 只接受本仓库的 upstream-watch/<name> 分支；带冒号、..、+ 等一律拒绝。
+# 只接受本仓库的 branchPrefix 分支；带冒号、..、+ 等一律拒绝。
 valid_branch() {
-  [[ "$1" =~ ^upstream-watch/[A-Za-z0-9._-]+$ ]] || return 1
+  [[ "$1" == "$BRANCH_PREFIX"* ]] || return 1
   [[ "$1" != *".."* ]] || return 1
+  local rest="${1#"$BRANCH_PREFIX"}"
+  [[ "$rest" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
   return 0
 }
 
 # 优先读本轮独立记录 apply-<batch>-<stamp>.json；旧批次回退到 apply-<batch>.json。
 record_for_branch() {
   local b="$1" safe batch
-  safe="${b#upstream-watch/}"
+  safe="${b#"$BRANCH_PREFIX"}"
   if [[ -f "$WATCH_DIR/reports/apply-$safe.json" ]]; then
     printf '%s\n' "$WATCH_DIR/reports/apply-$safe.json"
     return 0
@@ -104,7 +111,7 @@ fi
 log "=== 合并阶段 ${TODAY}：候选 ${#CANDIDATES[@]} 个分支（dry-run=${DRY_RUN}） ==="
 
 if [[ $DRY_RUN -eq 1 ]]; then
-  for b in "${CANDIDATES[@]}"; do printf '  $ merge %s -> main\n' "$b"; done
+  for b in "${CANDIDATES[@]}"; do printf '  $ merge %s -> $BASE\n' "$b"; done
   exit 0
 fi
 
@@ -114,7 +121,7 @@ cd "$ROOT"
 fetch_origin() {
   local i
   for i in 1 2 3; do
-    if git -C "$ROOT" fetch origin --prune >>"$LOG" 2>&1; then
+    if git -C "$ROOT" fetch "$REMOTE" --prune >>"$LOG" 2>&1; then
       return 0
     fi
     log "git fetch 失败（第 ${i} 次），10 秒后重试"
@@ -125,11 +132,11 @@ fetch_origin() {
 fetch_origin || { log "ERROR: git fetch 连续失败，本轮放弃"; exit 1; }
 
 if ! git worktree list --porcelain | grep -x "worktree $MERGE_WT" >/dev/null; then
-  git worktree add --detach "$MERGE_WT" origin/main >>"$LOG" 2>&1 \
+  git worktree add --detach "$MERGE_WT" "$BASE_REF" >>"$LOG" 2>&1 \
     || { log "ERROR: 创建 merge worktree 失败"; exit 1; }
 else
-  git -C "$MERGE_WT" fetch origin main >>"$LOG" 2>&1 || { log "ERROR: merge worktree fetch 失败"; exit 1; }
-  git -C "$MERGE_WT" reset --hard origin/main >>"$LOG" 2>&1
+  git -C "$MERGE_WT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || { log "ERROR: merge worktree fetch 失败"; exit 1; }
+  git -C "$MERGE_WT" reset --hard "$BASE_REF" >>"$LOG" 2>&1
 fi
 
 # 逐个合并；冲突立即中止
@@ -137,7 +144,7 @@ MERGED=()
 CONFLICTED=()
 HELD=()
 for b in "${CANDIDATES[@]}"; do
-  if ! git rev-parse --verify --quiet "refs/remotes/origin/$b" >/dev/null; then
+  if ! git rev-parse --verify --quiet "refs/remotes/$REMOTE/$b" >/dev/null; then
     log "跳过 ${b}：远端分支不存在（可能已被合并或删除）"
     continue
   fi
@@ -160,14 +167,14 @@ for b in "${CANDIDATES[@]}"; do
     continue
   fi
   record_commit="$(jq -r '.commit // ""' "$f" 2>/dev/null)"
-  if [[ -n "$record_commit" ]] && ! git -C "$ROOT" merge-base --is-ancestor "$record_commit" "origin/$b" 2>/dev/null; then
+  if [[ -n "$record_commit" ]] && ! git -C "$ROOT" merge-base --is-ancestor "$record_commit" "$REMOTE/$b" 2>/dev/null; then
     log "跳过 ${b}：记录的 commit 不在分支上"
     continue
   fi
 
   # 分支已完全合入 main 时跳过，避免产生空 merge 提交
-  if git merge-base --is-ancestor "origin/$b" origin/main; then
-    log "跳过 ${b}：已合入 main"
+  if git merge-base --is-ancestor "$REMOTE/$b" "$BASE_REF"; then
+    log "跳过 ${b}：已合入 $BASE"
     if [[ -f "$f" ]]; then
       jq --arg ts "$STAMP" '.status="merged" | .mergedAt=$ts' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
     fi
@@ -201,7 +208,7 @@ for b in "${CANDIDATES[@]}"; do
     continue
   fi
 
-  if git -C "$MERGE_WT" merge --no-ff --no-edit "origin/$b" >>"$LOG" 2>&1; then
+  if git -C "$MERGE_WT" merge --no-ff --no-edit "$REMOTE/$b" >>"$LOG" 2>&1; then
     MERGED+=("$b")
     log "合并 $b ✅"
   else
@@ -234,7 +241,7 @@ if [[ ${#CONFLICTED[@]} -gt 0 ]]; then
 fi
 
 # 危险路径检查
-FILES="$(git -C "$MERGE_WT" diff --name-only origin/main...HEAD)"
+FILES="$(git -C "$MERGE_WT" diff --name-only "$BASE_REF"...HEAD)"
 if PROTECTED_HITS="$(printf '%s\n' "$FILES" | python3 "$UW_TOOL_ROOT/bin/check-protected-paths.py" "$UW_PROFILE_JSON")"; then
   log "ERROR: 改动包含受保护路径，拒绝合并"
   printf '%s\n' "$PROTECTED_HITS" | tee -a "$LOG"
@@ -292,7 +299,7 @@ if [[ "$AFTER_DIFF" != "$BEFORE_DIFF" ]]; then
 fi
 
 # 依赖升级最容易在 Docker 阶段才暴露：本地用官方 registry，镜像用 npmmirror，
-# 小众包在镜像站可能缺失。这里用与 go/Dockerfile 相同的 registry 配置预演一次。
+# 小众包在镜像站可能缺失。这里用 profile 的 verify.docker 配置预演一次。
 DOCKER_ENABLED="$(uw_cfg 'if .verify.docker.enabled == null then false else .verify.docker.enabled end')"
 if [[ "$DOCKER_ENABLED" == "true" ]]; then
   DOCKER_FILE="$(uw_cfg '.verify.docker.file // "Dockerfile"')"
@@ -317,33 +324,33 @@ else
 fi
 
 if [[ $FAILED -ne 0 ]]; then
-  log "ERROR: 合并后验证失败，不推送 main"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并未推送 ${TODAY}" --body "验证失败，main 未变动" --sound request || true
+  log "ERROR: 合并后验证失败，不推送 $BASE"
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并未推送 ${TODAY}" --body "验证失败，$BASE 未变动" --sound request || true
   exit 1
 fi
 
 if [[ $NO_PUSH -eq 1 ]]; then
-  log "no-push：合并与验证完成，未推送 main（彩排模式）；结果在 $MERGE_WT"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并彩排完成 ${TODAY}" --body "验证通过，未推送 main" --sound none || true
+  log "no-push：合并与验证完成，未推送 $BASE（彩排模式）；结果在 $MERGE_WT"
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并彩排完成 ${TODAY}" --body "验证通过，未推送 $BASE" --sound none || true
   exit 0
 fi
 
-# 推送 main
-if ! git -C "$MERGE_WT" push origin HEAD:main >>"$LOG" 2>&1; then
-  log "ERROR: 推送 main 失败（可能远端已前进），本轮不重试"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并推送失败 ${TODAY}" --body "main 未变动，请下轮重试" --sound request || true
+# 推送 $BASE
+if ! git -C "$MERGE_WT" push "$REMOTE" "HEAD:$BASE" >>"$LOG" 2>&1; then
+  log "ERROR: 推送 $BASE 失败（可能远端已前进），本轮不重试"
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并推送失败 ${TODAY}" --body "$BASE 未变动，请下轮重试" --sound request || true
   exit 1
 fi
 
 NEW_SHA="$(git -C "$MERGE_WT" rev-parse --short HEAD)"
-log "已推送 main @ $NEW_SHA"
+log "已推送 $BASE @ $NEW_SHA"
 
 # 主工作区保持最新，否则下一轮巡检会读旧 go.mod/package-lock，产生假更新。
-git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || log "WARN: fetch origin main 失败"
+git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || log "WARN: fetch origin main 失败"
 if [[ "$(uw_cfg 'if .git.syncLocalMain == null then true else .git.syncLocalMain end')" == "true" ]]; then
-  bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+  bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || log "WARN: 本地 $BASE 同步失败"
 else
-  log "syncLocalMain=false，跳过本地 main 快进"
+  log "syncLocalMain=false，跳过本地 $BASE 快进"
 fi
 
 # 标记 JSON 与 decisions，防止下一轮重复合并。每轮记录独立，不覆盖历史。
@@ -418,7 +425,7 @@ if jq --arg ts "$STAMP" --arg b "${MERGED[*]}" --arg sha "$NEW_SHA" \
   "$STATE" > "$STATE.tmp" 2>>"$LOG" && mv "$STATE.tmp" "$STATE" 2>>"$LOG"; then
   :
 else
-  log "WARN: state.json 写入失败（并发写入），main 已推送 $NEW_SHA"
+  log "WARN: state.json 写入失败（并发写入），$BASE 已推送 $NEW_SHA"
   rm -f "$STATE.tmp"
 fi
 
@@ -426,7 +433,7 @@ MERGE_BODY="${#MERGED[@]} 个分支已合并并推送：${MERGED[*]}"
 if [[ ${#HELD[@]} -gt 0 ]]; then
   MERGE_BODY="${MERGE_BODY}；等待视觉确认：${HELD[*]}"
 fi
-bash "$UW_TOOL_ROOT/bin/notify.sh" "上游已合并到 main ${TODAY}" \
+bash "$UW_TOOL_ROOT/bin/notify.sh" "上游已合并到 $BASE ${TODAY}" \
   --body "$MERGE_BODY" --sound request || true
 
 log "=== done ==="

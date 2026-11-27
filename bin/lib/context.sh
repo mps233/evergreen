@@ -91,6 +91,11 @@ uw_cfg() {
   jq -r "$1" "$UW_PROFILE_JSON"
 }
 
+uw_git_remote() { uw_cfg '.git.remote // "origin"'; }
+uw_git_base() { uw_cfg '.git.baseBranch // "main"'; }
+uw_base_ref() { printf '%s/%s' "$(uw_git_remote)" "$(uw_git_base)"; }
+uw_branch_prefix() { uw_cfg '.git.branchPrefix // "upstream-watch/"'; }
+
 uw_ensure_runtime() {
   mkdir -p "$UW_RUNTIME_ROOT" "$UW_REPORTS" "$UW_LOGS" "$UW_PARTIALS" \
     "$UW_WORKTREES" "$UW_CACHE" "$UW_GENERATED" "$UW_LOCKS"

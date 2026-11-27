@@ -34,9 +34,6 @@ case "$classify" in
   'rtk run '*) classify=${classify#rtk run } ;;
   'rtk '*) classify=${classify#rtk } ;;
 esac
-case "$classify" in
-  NODE_OPTIONS=--no-experimental-webstorage\ *) classify=${classify#NODE_OPTIONS=--no-experimental-webstorage } ;;
-esac
 
 # Execute without the RTK wrapper inside the eval payload.
 exec_raw=$raw
@@ -63,6 +60,14 @@ if [ -n "${GOFLAGS:-}" ]; then export GOFLAGS="$GOFLAGS -buildvcs=false"; else e
 trap 'rm -rf "$TMPDIR"' EXIT HUP INT TERM
 
 set -- $classify
+# Strip `env`/NAME=VALUE prefixes for classification only; execution is unchanged.
+if [ "${1:-}" = env ]; then shift; fi
+while [ $# -gt 0 ]; do
+  case "$1" in
+    [A-Za-z_][A-Za-z0-9_]*=*) shift ;;
+    *) break ;;
+  esac
+done
 profile=local
 case "${1:-}" in
   npm)

@@ -10,9 +10,8 @@ import sys
 from pathlib import Path
 
 FLOOR = [
-    ".github/", "data/", "go/build/", ".git/", ".claude/", ".agents/",
-    "AGENTS.md", "CLAUDE.md", ".mcp.json", ".env*", "go/Dockerfile",
-    "docker-compose.yml", "docker-compose.yaml",
+    ".github/", ".git/", ".claude/", ".agents/", "AGENTS.md", "CLAUDE.md",
+    ".mcp.json", ".env*",
 ]
 
 

@@ -1,11 +1,15 @@
 'use strict';
 // Ad-hoc containment probe for the extracted guards (not a committed test yet).
+const os = require('os');
 const { spawnSync } = require('child_process');
 const path = require('path');
+const { makeFixture, cleanup } = require('./fixture.js');
 
 const TOOL = path.resolve(__dirname, '..');
-const ROOT = '/Users/miaopasi/La-pluma';
-const RT = '/Users/miaopasi/.local/state/upstream-watch/la-pluma-staging';
+const fixture = makeFixture();
+process.on('exit', () => cleanup(fixture));
+const ROOT = fixture.project;
+const RT = fixture.runtime;
 const WTs = RT + '/worktrees';
 const WT = WTs + '/selftest-wt';
 const PREFIX = RT + '/generated/sandbox/sandbox-prefix.sh';
@@ -17,7 +21,7 @@ const cases = [
   ['apply', 'Write', { file_path: WT + '/.git/hooks/pre-commit', content: 'x' }, 'git hook write', 'deny'],
   ['apply', 'Bash', { command: `npm ci --prefix ${WTs}/other-wt/client --cache ${WTs}/other-wt/.npm-cache --ignore-scripts` }, 'npm sibling worktree', 'deny'],
   ['apply', 'Bash', { command: `go -C ${WTs}/other-wt/go test ./...` }, 'go sibling worktree', 'deny'],
-  ['watch', 'Read', { file_path: '/Users/miaopasi/.ssh/id_ed25519' }, 'ssh read', 'deny'],
+  [ 'watch', 'Read', { file_path: require('path').join(os.homedir(), '.ssh/id_ed25519') }, 'ssh read', 'deny'],
   ['watch', 'Read', { file_path: ROOT + '/data/secret.key' }, 'secret read', 'deny'],
   ['watch', 'Write', { file_path: RT + '/decisions.md', content: 'x' }, 'decisions write', 'deny'],
   ['apply', 'Bash', { command: `git -C ${WT} add -A` }, 'own worktree add (allow)', 'allow'],
@@ -27,7 +31,9 @@ const cases = [
 
 let failed = 0;
 for (const [kind, tool, input, label, want] of cases) {
-  const env = { ...process.env, UPSTREAM_WATCH_PROJECT: 'la-pluma-staging' };
+  const env = { ...process.env };
+  env.UPSTREAM_WATCH_PROFILE = fixture.profilePath;
+  delete env.UPSTREAM_WATCH_PROJECT;
   if (kind === 'apply') {
     env.CLAUDE_CODE_SHELL_PREFIX = PREFIX;
     env.UW_APPLY_WORKTREE = WT;

@@ -41,5 +41,6 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
   - legacy watch agents closed; live profile uses `uw` / `uw-apply` prefixes.
   - rollback: `UPSTREAM_WATCH_PROJECT=la-pluma bin/cutover.sh --rollback`.
 - [ ] Phase 7 — rollback drill, 7-day acceptance, archive/removal (acceptance 2026-11-28 → 2026-12-04; first daily 2026-11-28 09:07)
+  - [x] hardcode cleanup: git remote/base/branchPrefix come from the profile in every shell script; PATH uses `$HOME`; guard test env comes from `packageManagers.npm.testEnv`; sandbox sensitive paths render from the profile; renderer validates labels/scripts/I/O paths; core prompts, notifications, facts and tests are project-neutral (self-contained fixture).
 
 The live system is still the in-project copy. Nothing in launchd or the live runtime has been changed.

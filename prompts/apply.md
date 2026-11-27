@@ -9,9 +9,11 @@ Never assume a package manager, directory name or base branch.
 - Only modify the assigned worktree. Never touch the user's checkout or `main`.
 - Only push `origin` branches under the configured `branchPrefix`. No force push,
   no `git merge`, no push to the base branch, no `git fetch/pull/rebase/reset`.
-- Do not run MAA/ADB/scrcpy or any real device/account side effect.
-- Never modify protected paths: CI config, `data/`, build output, `.env*`, Dockerfiles,
-  `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.git/`.
+- Do not trigger the project's device, account or other external side effects.
+  Tests use mocks or dry-run unless the profile explicitly allows otherwise.
+- Never modify protected paths. `facts.md` lists the profile's `protectedPaths` and
+  `sensitivePaths`; the tool floor adds CI config, `.env*`, `.claude/`, `.git/`,
+  `AGENTS.md` and `CLAUDE.md`.
 - Never write `state.json` or `decisions.md`. Only this round's applied report and
   `reports/apply-<batch>-<stamp>.json`.
 - One simple command per Bash call. No `;`, `&&`, `|`, redirection, `$(...)`, backticks
@@ -19,7 +21,7 @@ Never assume a package manager, directory name or base branch.
 - Git writes need `git -C <worktree>`; npm needs `--prefix <worktree>/<npm.workdir>`
   and `--cache <worktree>/.npm-cache`; go needs `go -C <worktree>/<go.workdir>`.
 - `npm ci/install/update` must pass `--ignore-scripts`. Only the scripts listed in
-  `facts.md` may be run.
+  `facts.md` may be run; keep the test environment variables it lists.
 - Grep/Glob need `path` inside the worktree; never read `data/`, `.env*`.
 
 ## Steps
@@ -33,7 +35,7 @@ Never assume a package manager, directory name or base branch.
 4. Run exactly the verification steps listed in `facts.md`, in the worktree.
    A failing step means fix and re-run; if unfixable, stop and record the failure —
    never commit half-finished work.
-5. Commit with the attribution line from the profile.
+5. Commit with the attribution line listed in `facts.md` (`git.commitAttribution`).
 6. Push the branch (no `-u`): `git -C <worktree> push <remote> <branch>`
 7. Write the human report and the machine record; `status` is `ok` only when every
    check passed and the push succeeded.

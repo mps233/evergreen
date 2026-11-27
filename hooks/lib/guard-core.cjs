@@ -51,18 +51,20 @@ const NPM_SCRIPTS = new Set((PM.npm && PM.npm.scripts) || [
   'lint', 'type-check', 'test', 'test:coverage', 'build', 'format',
 ]);
 const NPM_REGISTRY = ((PM.npm && PM.npm.registry) || 'https://registry.npmjs.org').replace(/\/+$/, '');
+const TEST_ENV_ASSIGNMENTS = new Set(
+  Object.entries((PM.npm && PM.npm.testEnv) || {}).map(([k, v]) => `${k}=${v}`)
+);
 
 const POLICY = (CONFIG && CONFIG.config.policy) || {};
 const DEFAULT_SENSITIVE = [
-  'data/', 'secret.key', '.env*', '.git/', '.git-credentials', '.netrc', '.npmrc',
+  'secret.key', '.env*', '.git/', '.git-credentials', '.netrc', '.npmrc',
   '.pypirc', '*.pem', '*.key', 'id_*', 'credentials*', '.docker/config.json',
   '.kube/config',
 ];
 const SENSITIVE_PATTERNS = DEFAULT_SENSITIVE.concat(POLICY.sensitivePaths || []);
 const DEFAULT_PROTECTED = [
-  '.github/', 'data/', 'go/build/', '.git/', '.claude/', '.agents/', 'AGENTS.md',
-  'CLAUDE.md', '.mcp.json', '.env*', 'go/Dockerfile', 'docker-compose.yml',
-  'docker-compose.yaml',
+  '.github/', '.git/', '.claude/', '.agents/', 'AGENTS.md', 'CLAUDE.md',
+  '.mcp.json', '.env*',
 ];
 const PROTECTED_PATTERNS = DEFAULT_PROTECTED.concat(GIT_CFG.protectedPaths || []);
 const SEARCH_ROOTS = (POLICY.searchRoots || []).map((p) =>
@@ -85,13 +87,18 @@ function abs(p) {
 
 function real(p) {
   const a = abs(p);
-  try {
-    return fs.realpathSync.native(a);
-  } catch (e) {
+  // Resolve the longest existing ancestor so paths below a symlinked parent
+  // (e.g. /var -> /private/var) compare correctly even before they exist.
+  let cur = a;
+  const tail = [];
+  for (;;) {
     try {
-      return path.join(fs.realpathSync.native(path.dirname(a)), path.basename(a));
-    } catch (e2) {
-      return a;
+      return path.join(fs.realpathSync.native(cur), ...tail.reverse());
+    } catch (e) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return a;
+      tail.push(path.basename(cur));
+      cur = parent;
     }
   }
 }
@@ -148,6 +155,11 @@ function readable(p) {
   return true;
 }
 
+function searchRootHint() {
+  if (!SEARCH_ROOTS.length) return 'a project subdirectory';
+  return SEARCH_ROOTS.map((p) => path.relative(ROOT, p) || p).join(', ');
+}
+
 // A search root must be a real subdirectory and (when configured) inside one of
 // the profile's searchRoots; the project root would sweep data/ and .env*.
 function searchRootOk(p) {
@@ -196,13 +208,12 @@ function lex(command) {
   if (has) argv.push(cur);
   if (!argv.length) return deny('empty command denied');
 
-  // Only the exact NODE_OPTIONS assignment used by the client test suite is allowed.
-  if (argv[0] === 'NODE_OPTIONS=--no-experimental-webstorage') {
-    argv.shift();
-    if (!argv.length) return deny('missing command after NODE_OPTIONS');
-  } else if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0])) {
+  // Only assignments declared in packageManagers.npm.testEnv are allowed.
+  while (argv.length && TEST_ENV_ASSIGNMENTS.has(argv[0])) argv.shift();
+  if (argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0])) {
     return deny('environment assignment denied: ' + argv[0]);
   }
+  if (!argv.length) return deny('missing command after environment assignment');
 
   for (const t of argv) {
     if (t.startsWith('~')) return deny('tilde expansion denied');
@@ -690,7 +701,7 @@ function rgRead(args) {
     paths = pos.slice(1);
   }
   if (!paths.length) {
-    return deny('rg requires an explicit path under client/ or go/; searching the repo root is denied');
+    return deny('rg requires an explicit search root (' + searchRootHint() + '); searching the repo root is denied');
   }
   for (const p of paths) if (!searchRootOk(p)) return deny('rg path denied: ' + p);
   return allow('rg');
@@ -738,7 +749,7 @@ function grepRead(args) {
     pos.push(a);
   }
   for (const f of files) if (!readable(f)) return deny('grep pattern file denied: ' + f);
-  if (pos.length < 2) return deny('grep requires a pattern and an explicit subdirectory path');
+  if (pos.length < 2) return deny('grep requires a pattern and an explicit search root (' + searchRootHint() + ')');
   for (const p of pos.slice(1)) if (!searchRootOk(p)) return deny('grep path denied: ' + p);
   return allow('grep');
 }
@@ -835,6 +846,22 @@ function readBash(kind, argv) {
 }
 
 function applyBash(argv) {
+  if (argv[0] === 'env') {
+    const envs = [];
+    let i = 1;
+    while (i < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i])) {
+      envs.push(argv[i]);
+      i++;
+    }
+    if (!envs.length) return deny('env requires NAME=VALUE from profile testEnv');
+    for (const assignment of envs) {
+      if (!TEST_ENV_ASSIGNMENTS.has(assignment)) {
+        return deny('env assignment denied: ' + assignment);
+      }
+    }
+    if (i >= argv.length) return deny('env requires a command');
+    return applyBash(argv.slice(i));
+  }
   const [c0, ...args] = argv;
   switch (c0) {
     case 'cd': return cdApply(args);
@@ -940,7 +967,7 @@ function decide(kind, tool, ti) {
 
   if (tool === 'Grep' || tool === 'Glob') {
     const p = ti.path;
-    if (!p) return deny('search path required: pass client/ or go/ explicitly');
+    if (!p) return deny('search path required: pass one of ' + searchRootHint() + ' explicitly');
     return searchRootOk(p) ? allow('search repo') : deny('search path denied: ' + p);
   }
 

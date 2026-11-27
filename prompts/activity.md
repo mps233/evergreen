@@ -9,4 +9,4 @@ Read-only. Only write `reports/activity-YYYY-MM-DD.md` and the module state file
 - For each upstream change, check whether this project's code already supports it; if a
   change needs adaptation, write `| activity-review |` with evidence, affected files,
   suggested change, verification and effort.
-- Never run MAA/ADB/scrcpy, never change code, never write `decisions.md`.
+- Never trigger the project's device/account side effects, never change code, never write `decisions.md`.

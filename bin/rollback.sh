@@ -1,13 +1,13 @@
 #!/opt/homebrew/bin/bash
-# Roll back a commit on main in a dedicated worktree, validate it, then optionally push.
+# Roll back a commit on the base branch in a dedicated worktree, validate it, then optionally push.
 #
 # Usage:
 #   bash bin/rollback.sh <sha> --dry-run     # verify the commit can be reverted, no worktree
 #   bash bin/rollback.sh <sha>               # revert + full validation, do not push
-#   bash bin/rollback.sh <sha> --push        # revert + validation + push main
+#   bash bin/rollback.sh <sha> --push        # revert + validation + push baseBranch
 #   bash bin/rollback.sh <sha> --clean       # remove the rollback worktree after a no-push run
 #
-# Merge commits are reverted with -m 1. Pushing main triggers the Docker latest workflow.
+# Merge commits are reverted with -m 1. Pushing baseBranch triggers the Docker latest workflow.
 
 set -euo pipefail
 
@@ -22,10 +22,15 @@ WATCH_DIR="$UW_RUNTIME_ROOT"
 WT="$WATCH_DIR/rollback-worktree"
 LOCK="$WATCH_DIR/.rollback.lock"
 TODAY="$(date +%Y-%m-%d)"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
+
 LOG="$WATCH_DIR/logs/rollback-$TODAY.log"
 SANDBOX_RUN="$UW_GENERATED/sandbox/sandbox-run.sh"
 
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 usage() {
   sed -n '2,14p' "$0" >&2
@@ -52,11 +57,11 @@ for arg in "$@"; do
 done
 
 mkdir -p "$WATCH_DIR/logs"
-git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || { log "ERROR: fetch origin main 失败"; exit 1; }
+git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || { log "ERROR: fetch origin main 失败"; exit 1; }
 SHA="$(git -C "$ROOT" rev-parse --verify "$SHA^{commit}")" || { log "ERROR: 找不到提交 $SHA"; exit 2; }
 SHORT="$(git -C "$ROOT" rev-parse --short "$SHA")"
-if ! git -C "$ROOT" merge-base --is-ancestor "$SHA" origin/main; then
-  log "ERROR: $SHORT 不在 origin/main 上"
+if ! git -C "$ROOT" merge-base --is-ancestor "$SHA" "$BASE_REF"; then
+  log "ERROR: $SHORT 不在 $BASE_REF 上"
   exit 2
 fi
 
@@ -82,13 +87,13 @@ fi
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 
 if git worktree list --porcelain | grep -x "worktree $WT" >/dev/null; then
-  git -C "$WT" reset --hard origin/main >>"$LOG" 2>&1
+  git -C "$WT" reset --hard "$BASE_REF" >>"$LOG" 2>&1
 else
   if [[ -e "$WT" ]]; then
     log "ERROR: $WT 存在但不是干净的 worktree；请先手动检查"
     exit 1
   fi
-  git -C "$ROOT" worktree add --detach "$WT" origin/main >>"$LOG" 2>&1
+  git -C "$ROOT" worktree add --detach "$WT" "$BASE_REF" >>"$LOG" 2>&1
 fi
 
 if ! git -C "$WT" revert "${REVERT_ARGS[@]}" >>"$LOG" 2>&1; then
@@ -133,24 +138,24 @@ fi
 if (( FAILED )); then
   log "ERROR: 回滚验证失败，未推送；worktree 保留在 $WT"
   bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚未推送 ${TODAY}" \
-    --body "回滚 $SHORT 验证失败，main 未变动" --sound request || true
+    --body "回滚 $SHORT 验证失败，$BASE 未变动" --sound request || true
   exit 1
 fi
 
 if (( PUSH )); then
-  log "验证通过，推送 main（会触发 Docker latest 发布）"
-  if ! git -C "$WT" push origin HEAD:main >>"$LOG" 2>&1; then
-    log "ERROR: 推送 main 失败"
+  log "验证通过，推送 $BASE（会触发 Docker latest 发布）"
+  if ! git -C "$WT" push "$REMOTE" "HEAD:$BASE" >>"$LOG" 2>&1; then
+    log "ERROR: 推送 $BASE 失败"
     bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚推送失败 ${TODAY}" \
-      --body "回滚 $SHORT 未推送，main 未变动" --sound request || true
+      --body "回滚 $SHORT 未推送，$BASE 未变动" --sound request || true
     exit 1
   fi
-  log "已推送回滚 $NEW_SHA 到 main"
-  git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || true
+  log "已推送回滚 $NEW_SHA 到 $BASE"
+  git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || true
   bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
   bash "$UW_TOOL_ROOT/bin/notify.sh" "上游已回滚 ${TODAY}" \
-    --body "$SHORT → $NEW_SHA 已推送到 main" --sound request || true
-  echo "已回滚 $SHORT → $NEW_SHA 并推送 main。"
+    --body "$SHORT → $NEW_SHA 已推送到 $BASE" --sound request || true
+  echo "已回滚 $SHORT → $NEW_SHA 并推送 $BASE。"
   echo "如果不想再次升级该依赖：bash $WATCH_DIR/bin/decide.sh <target> <version> ignore"
 else
   log "彩排通过：${SHORT} → ${NEW_SHA}（未推送）"

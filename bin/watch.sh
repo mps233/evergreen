@@ -15,11 +15,16 @@ STATE="$WATCH_DIR/state.json"
 GROUPS_FILE="$WATCH_DIR/groups.json"
 LOG_DIR="$WATCH_DIR/logs"
 TODAY="$(date +%Y-%m-%d)"
+REMOTE="$(uw_git_remote)"
+BASE="$(uw_git_base)"
+BASE_REF="$(uw_base_ref)"
+BRANCH_PREFIX="$(uw_branch_prefix)"
+
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
 LOG="$LOG_DIR/run-$TODAY.log"
 
 export HERDR_ENV=0
-export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
 ONLY_GROUP=""
@@ -70,9 +75,9 @@ if [[ $DRY_RUN -eq 1 ]]; then
 fi
 
 # state.json 的 installed 只是基线；每次巡检前从 lockfile/go.mod/maa version
-# 重新同步，避免 pinned 工具（MaaCore / scrcpy）和已合并的依赖被重复报告。
+# 重新同步，避免 pinned 工具和已合并的依赖被重复报告。
 if [[ "$(uw_cfg 'if .git.syncLocalMain == null then true else .git.syncLocalMain end')" == "true" ]]; then
-  git -C "$ROOT" fetch origin main >> "$LOG" 2>&1 || log "WARN: fetch origin main 失败，sync 回退本地 checkout"
+  git -C "$ROOT" fetch "$REMOTE" "$BASE" >> "$LOG" 2>&1 || log "WARN: fetch origin main 失败，sync 回退本地 checkout"
   bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >> "$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
 else
   log "syncLocalMain=false，跳过 fetch/ff（隔离演练）"
@@ -131,16 +136,6 @@ done
 # 等一下，避免刚启动的 TUI 吞掉第一条 prompt
 sleep 3
 
-# 固定显示名：不要让 terminal topic（例如手动测试的 READY 回复测试）留在会话列表。
-group_label() {
-  case "$1" in
-    build-tooling) echo "构建工具上游巡检" ;;
-    frontend-ui)   echo "前端 UI 上游巡检" ;;
-    libs-data)     echo "依赖数据上游巡检" ;;
-    runtime)       echo "运行时上游巡检" ;;
-    *)             echo "$1 上游巡检" ;;
-  esac
-}
 for GID in "${GROUP_IDS[@]}"; do
   AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
   PANE_ID="$(herdr agent get "$AGENT" 2>/dev/null | jq -r '.result.agent.pane_id // empty' || true)"

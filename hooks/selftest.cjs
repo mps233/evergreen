@@ -8,7 +8,10 @@
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-process.env.UPSTREAM_WATCH_PROJECT = process.env.UPSTREAM_WATCH_PROJECT || 'la-pluma-staging';
+const { makeFixture, cleanup } = require('../tests/fixture.js');
+const explicitProfile = process.env.UPSTREAM_WATCH_PROFILE || process.env.UPSTREAM_WATCH_PROJECT;
+const fixture = explicitProfile ? null : makeFixture();
+process.on('exit', () => cleanup(fixture));
 const { loadProjectConfig } = require('./lib/project-config.cjs');
 const CFG = loadProjectConfig();
 const HOOKS = __dirname;
@@ -28,7 +31,10 @@ let passed = 0;
 
 function call(guard, tool, input, envOverride) {
   const env = { ...process.env };
-  env.UPSTREAM_WATCH_PROJECT = process.env.UPSTREAM_WATCH_PROJECT || 'la-pluma-staging';
+  if (process.env.UPSTREAM_WATCH_PROFILE) {
+    env.UPSTREAM_WATCH_PROFILE = process.env.UPSTREAM_WATCH_PROFILE;
+    delete env.UPSTREAM_WATCH_PROJECT;
+  }
   if (guard === 'apply-guard.cjs') {
     env.CLAUDE_CODE_SHELL_PREFIX = SANDBOX_PREFIX;
     env.UW_APPLY_WORKTREE = WT;
@@ -161,6 +167,10 @@ bash(A, `npm install vitest@5.1.2 --prefix ${WTCLIENT} --cache ${WTCACHE}`, 'den
 bash(A, `npm --prefix ${WTCLIENT} run type-check`, 'allow');
 bash(A, `npm --prefix ${WTCLIENT} run test:coverage`, 'allow');
 bash(A, `NODE_OPTIONS=--no-experimental-webstorage npm --prefix ${WTCLIENT} run test`, 'allow');
+bash(A, `env NODE_OPTIONS=--no-experimental-webstorage npm --prefix ${WTCLIENT} run test`, 'allow');
+bash(A, `env FOO=bar npm --prefix ${WTCLIENT} run test`, 'deny');
+bash(A, `FOO=bar npm --prefix ${WTCLIENT} run test`, 'deny');
+bash(A, `env npm --prefix ${WTCLIENT} run test`, 'deny');
 bash(A, `go -C ${WT}/${GO_WORKDIR} test ./...`, 'allow');
 bash(A, `go -C ${WT}/${GO_WORKDIR} vet ./...`, 'allow');
 bash(A, `go -C ${WT}/${GO_WORKDIR} build ./...`, 'allow');

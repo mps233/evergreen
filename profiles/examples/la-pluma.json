@@ -2,8 +2,8 @@
   "version": 1,
   "slug": "la-pluma",
   "displayName": "La Pluma",
-  "projectRoot": "/Users/miaopasi/La-pluma",
-  "runtimeRoot": "/Users/miaopasi/.local/state/upstream-watch/la-pluma",
+  "projectRoot": "/path/to/your-project",
+  "runtimeRoot": "/path/to/state/upstream-watch/la-pluma",
   "git": {
     "remote": "origin",
     "baseBranch": "main",
@@ -501,13 +501,13 @@
       "enabled": true,
       "maxParallel": 4,
       "prompt": "prompts/watch.md",
-      "appendPrompt": "profiles/la-pluma/prompts/watch.append.md"
+      "appendPrompt": "prompts/watch.append.md"
     },
     "apply": {
       "enabled": true,
       "maxParallel": 2,
       "prompt": "prompts/apply.md",
-      "appendPrompt": "profiles/la-pluma/prompts/apply.append.md"
+      "appendPrompt": "prompts/apply.append.md"
     },
     "merge": {
       "enabled": true,
@@ -516,7 +516,7 @@
     "activity": {
       "enabled": true,
       "prompt": "prompts/activity.md",
-      "appendPrompt": "profiles/la-pluma/prompts/activity.append.md",
+      "appendPrompt": "prompts/activity.append.md",
       "state": "activity-state.json"
     },
     "research": {
@@ -527,7 +527,7 @@
         "tooling-security"
       ],
       "prompt": "prompts/research.md",
-      "appendPrompt": "profiles/la-pluma/prompts/research.append.md",
+      "appendPrompt": "prompts/research.append.md",
       "state": "research-state.json"
     },
     "statusWatch": {
