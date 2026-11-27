@@ -42,6 +42,13 @@ FOCUS_INDEX="$(jq -r '.focusIndex // 0' "$STATE")"
 FOCUS="${FOCUSES[$((FOCUS_INDEX % ${#FOCUSES[@]}))]}"
 NEXT_INDEX=$((FOCUS_INDEX + 1))
 
+
+# Module gate: a disabled profile module must not run even when invoked manually.
+if [[ "$(uw_cfg 'if .modules.research.enabled == null then true else .modules.research.enabled end')" != "true" ]]; then
+  log "profile 中 modules.research.enabled=false，退出"
+  exit 0
+fi
+
 log "=== research watch ${TODAY}（focus=${FOCUS}，dry-run=${DRY_RUN}） ==="
 
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"

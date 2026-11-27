@@ -27,6 +27,13 @@ DRY_RUN=0
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 run() { if [[ $DRY_RUN -eq 1 ]]; then printf '  $ %s\n' "$*"; else "$@"; fi; }
 
+# Module gate: a disabled profile module must not run even when invoked manually.
+if [[ "$(uw_cfg 'if .modules.apply.enabled == null then true else .modules.apply.enabled end')" != "true" ]]; then
+  log "profile 中 modules.apply.enabled=false，退出"
+  exit 0
+fi
+
+
 mkdir -p "$LOG_DIR" "$WATCH_DIR/worktrees" "$WATCH_DIR/reports"
 
 [[ "$(jq -r '.enabled' "$STATE")" == "true" ]] || { log "已停用，退出"; exit 0; }

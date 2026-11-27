@@ -49,6 +49,13 @@ if [[ -n "$ONLY_GROUP" ]]; then
   jq -e --arg g "$ONLY_GROUP" 'has($g)' "$GROUPS_FILE" >/dev/null 2>&1 \
     || { log "ERROR: 未知分组 $ONLY_GROUP"; exit 2; }
 fi
+
+# Module gate: a disabled profile module must not run even when invoked manually.
+if [[ "$(uw_cfg 'if .modules.watch.enabled == null then true else .modules.watch.enabled end')" != "true" ]]; then
+  log "profile 中 modules.watch.enabled=false，退出"
+  exit 0
+fi
+
 log "=== upstream watch ${TODAY}（${#GROUP_IDS[@]} 组并行，dry-run=${DRY_RUN}） ==="
 
 if [[ $DRY_RUN -eq 1 ]]; then

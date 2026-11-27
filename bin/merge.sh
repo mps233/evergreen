@@ -95,6 +95,12 @@ if [[ ${#CANDIDATES[@]} -eq 0 ]]; then
   exit 0
 fi
 
+# Module gate: a disabled profile module must not run even when invoked manually.
+if [[ "$(uw_cfg 'if .modules.merge.enabled == null then true else .modules.merge.enabled end')" != "true" ]]; then
+  log "profile 中 modules.merge.enabled=false，退出"
+  exit 0
+fi
+
 log "=== 合并阶段 ${TODAY}：候选 ${#CANDIDATES[@]} 个分支（dry-run=${DRY_RUN}） ==="
 
 if [[ $DRY_RUN -eq 1 ]]; then

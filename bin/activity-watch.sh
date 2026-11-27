@@ -38,6 +38,13 @@ if [[ -f "$MAIN_STATE" && "$(jq -r '.enabled // true' "$MAIN_STATE")" != "true" 
   exit 0
 fi
 
+
+# Module gate: a disabled profile module must not run even when invoked manually.
+if [[ "$(uw_cfg 'if .modules.activity.enabled == null then true else .modules.activity.enabled end')" != "true" ]]; then
+  log "profile 中 modules.activity.enabled=false，退出"
+  exit 0
+fi
+
 log "=== activity watch ${TODAY}（dry-run=${DRY_RUN}） ==="
 
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
