@@ -40,3 +40,6 @@ generated/
 cache/
 backups/
 *.lock
+
+__pycache__/
+*.pyc
