@@ -198,6 +198,8 @@ mkdir -p "$WATCH_DIR/cache/go-build" "$WATCH_DIR/cache/go-mod" "$WATCH_DIR/cache
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 APPLY_TAB="$(uw_cfg .herdr.tabs.apply)"
 CONCURRENCY="$(jq -r '.maxParallel // 4' "$STATE")"
+MAX_TURNS="$(uw_cfg '.herdr.applyMaxTurns // 150')"
+MAX_BUDGET="$(uw_cfg '.herdr.applyMaxBudgetUsd // 6')"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
   '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"
@@ -245,7 +247,7 @@ for idx in "${!BATCHES[@]}"; do
             --permission-mode dontAsk \
             --settings "$SETTINGS" \
             --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
-            --max-turns 150 --max-budget-usd 6 >>"$LOG" 2>&1; then
+            --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1; then
             STARTED=1
             break
           fi

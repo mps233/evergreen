@@ -44,6 +44,8 @@ TAB_LABEL="$(uw_cfg .herdr.tabs.watch)"
 SETTINGS="$UW_GENERATED/settings/claude-settings.json"
 
 GROUP_IDS=($(jq -r 'keys[]' "$GROUPS_FILE"))
+MAX_TURNS="$(uw_cfg '.herdr.watchMaxTurns // 45')"
+MAX_BUDGET="$(uw_cfg '.herdr.watchMaxBudgetUsd // 1.5')"
 if [[ -n "$ONLY_GROUP" ]]; then
   GROUP_IDS=("$ONLY_GROUP")
   jq -e --arg g "$ONLY_GROUP" 'has($g)' "$GROUPS_FILE" >/dev/null 2>&1 \
@@ -119,7 +121,7 @@ for GID in "${GROUP_IDS[@]}"; do
     herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
       --permission-mode dontAsk \
       --settings "$SETTINGS" \
-      --max-turns 45 --max-budget-usd 1.5 >>"$LOG" 2>&1 \
+      --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1 \
       || { log "ERROR: 启动 $AGENT 失败"; continue; }
   fi
   AGENTS+=("$AGENT")
