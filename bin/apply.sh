@@ -30,7 +30,9 @@ run() { if [[ $DRY_RUN -eq 1 ]]; then printf '  $ %s\n' "$*"; else "$@"; fi; }
 mkdir -p "$LOG_DIR" "$WATCH_DIR/worktrees" "$WATCH_DIR/reports"
 
 [[ "$(jq -r '.enabled' "$STATE")" == "true" ]] || { log "已停用，退出"; exit 0; }
-[[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]] || { log "autoApply=false，退出（只巡检不改代码）"; exit 0; }
+if [[ "$(jq -r '.autoApply // false' "$STATE")" != "true" ]]; then
+  [[ $DRY_RUN -eq 1 ]] && log "注意：autoApply=false，正式运行会跳过实施" || { log "autoApply=false，退出（只巡检不改代码）"; exit 0; }
+fi
 
 # 同一个 target + 版本已经有 status=ok/merged 的 apply 记录时，不再派发。
 # daily 与 WatchPaths 可能在同一时刻触发；decisions 的 done 回写发生在 merge

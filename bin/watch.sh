@@ -21,7 +21,14 @@ LOG="$LOG_DIR/run-$TODAY.log"
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
-[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+ONLY_GROUP=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1; shift ;;
+    --group) ONLY_GROUP="${2:?--group needs a group id}"; shift 2 ;;
+    *) echo "未知参数：$1" >&2; exit 2 ;;
+  esac
+done
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 
@@ -37,20 +44,29 @@ TAB_LABEL="$(uw_cfg .herdr.tabs.watch)"
 SETTINGS="$UW_GENERATED/settings/claude-settings.json"
 
 GROUP_IDS=($(jq -r 'keys[]' "$GROUPS_FILE"))
+if [[ -n "$ONLY_GROUP" ]]; then
+  GROUP_IDS=("$ONLY_GROUP")
+  jq -e --arg g "$ONLY_GROUP" 'has($g)' "$GROUPS_FILE" >/dev/null 2>&1 \
+    || { log "ERROR: 未知分组 $ONLY_GROUP"; exit 2; }
+fi
 log "=== upstream watch ${TODAY}（${#GROUP_IDS[@]} 组并行，dry-run=${DRY_RUN}） ==="
 
 if [[ $DRY_RUN -eq 1 ]]; then
   for GID in "${GROUP_IDS[@]}"; do
-    printf '  · 组 %s → agent upstream-%s：%s\n' \
-      "$GID" "$GID" "$(jq -r --arg g "$GID" '.[$g] | join(", ")' "$GROUPS_FILE")"
+    printf '  · 组 %s → agent %s-%s：%s\n' \
+      "$GID" "$(uw_cfg .herdr.agentPrefix)" "$GID" "$(jq -r --arg g "$GID" '.[$g] | join(", ")' "$GROUPS_FILE")"
   done
   exit 0
 fi
 
 # state.json 的 installed 只是基线；每次巡检前从 lockfile/go.mod/maa version
 # 重新同步，避免 pinned 工具（MaaCore / scrcpy）和已合并的依赖被重复报告。
-git -C "$ROOT" fetch origin main >> "$LOG" 2>&1 || log "WARN: fetch origin main 失败，sync 回退本地 checkout"
-[[ "$(uw_cfg 'if .git.syncLocalMain == null then true else .git.syncLocalMain end')" == "true" ]] && bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >> "$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+if [[ "$(uw_cfg 'if .git.syncLocalMain == null then true else .git.syncLocalMain end')" == "true" ]]; then
+  git -C "$ROOT" fetch origin main >> "$LOG" 2>&1 || log "WARN: fetch origin main 失败，sync 回退本地 checkout"
+  bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >> "$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+else
+  log "syncLocalMain=false，跳过 fetch/ff（隔离演练）"
+fi
 python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >> "$LOG" 2>&1 || log "WARN: installed 同步失败"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
