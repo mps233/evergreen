@@ -48,6 +48,8 @@ fi
 
 log "=== activity watch ${TODAY}（dry-run=${DRY_RUN}） ==="
 
+MAX_TURNS="$(uw_cfg '.budgets.activity.maxTurns // 80')"
+MAX_BUDGET="$(uw_cfg '.budgets.activity.maxBudgetUsd // 2')"
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 TAB_LABEL="$(uw_cfg .herdr.tabs.activity)"
 AGENT="$(uw_cfg .herdr.agentPrefix)-activity"
@@ -94,7 +96,7 @@ if [[ -z "$AGENT_STATUS" ]]; then
   if ! herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
     --permission-mode dontAsk \
     --settings "$SETTINGS" \
-    --max-turns 80 --max-budget-usd 2 >>"$LOG" 2>&1; then
+    --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1; then
     log "ERROR: 启动 $AGENT 失败"
     exit 1
   fi

@@ -45,8 +45,8 @@ TAB_LABEL="$(uw_cfg .herdr.tabs.watch)"
 SETTINGS="$UW_GENERATED/settings/claude-settings.json"
 
 GROUP_IDS=($(jq -r 'keys[]' "$GROUPS_FILE"))
-MAX_TURNS="$(uw_cfg '.herdr.watchMaxTurns // 45')"
-MAX_BUDGET="$(uw_cfg '.herdr.watchMaxBudgetUsd // 1.5')"
+MAX_TURNS="$(uw_cfg '.budgets.watch.maxTurns // .herdr.watchMaxTurns // 45')"
+MAX_BUDGET="$(uw_cfg '.budgets.watch.maxBudgetUsd // .herdr.watchMaxBudgetUsd // 1.5')"
 if [[ -n "$ONLY_GROUP" ]]; then
   GROUP_IDS=("$ONLY_GROUP")
   jq -e --arg g "$ONLY_GROUP" 'has($g)' "$GROUPS_FILE" >/dev/null 2>&1 \

@@ -38,7 +38,10 @@ if [[ -f "$MAIN_STATE" && "$(jq -r '.enabled // true' "$MAIN_STATE")" != "true" 
   exit 0
 fi
 
-FOCUSES=("frontend" "backend-maa" "tooling-security")
+mapfile -t FOCUSES < <(uw_cfg '.modules.research.focuses[]?' 2>/dev/null)
+(( ${#FOCUSES[@]} )) || FOCUSES=("frontend" "backend-maa" "tooling-security")
+MAX_TURNS="$(uw_cfg '.budgets.research.maxTurns // 60')"
+MAX_BUDGET="$(uw_cfg '.budgets.research.maxBudgetUsd // 2')"
 FOCUS_INDEX="$(jq -r '.focusIndex // 0' "$STATE")"
 FOCUS="${FOCUSES[$((FOCUS_INDEX % ${#FOCUSES[@]}))]}"
 NEXT_INDEX=$((FOCUS_INDEX + 1))
@@ -98,7 +101,7 @@ if [[ -z "$AGENT_STATUS" ]]; then
   if ! herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
     --permission-mode dontAsk \
     --settings "$SETTINGS" \
-    --max-turns 60 --max-budget-usd 2 >>"$LOG" 2>&1; then
+    --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1; then
     log "ERROR: 启动 $AGENT 失败"
     exit 1
   fi

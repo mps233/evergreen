@@ -19,19 +19,17 @@ mkdir -p "$SBX" "$SETTINGS_DIR" "$PLIST_DIR"
 chmod 700 "$GEN" "$SBX" "$SETTINGS_DIR" "$PLIST_DIR" 2>/dev/null || true
 
 HOME_DIR="${HOME}"
-PROJECT_ESC="$(printf '%s' "$UW_PROJECT_ROOT" | sed -e 's/[][\\.^$*+?(){}|]/\\&/g')"
+SENSITIVE_RULES="$(python3 "$TOOL_ROOT/bin/render-sensitive-rules.py" "$UW_PROFILE_JSON" "$UW_PROJECT_ROOT")"
 
 render_sb() {
   local name="$1" src="$TOOL_ROOT/sandbox/$1.sb.tmpl" out="$SBX/upstream-watch-$1.sb"
   [[ -f "$src" ]] || { echo "render: missing template $src" >&2; exit 1; }
-  sed -e "s|@@PROJECT@@|$UW_PROJECT_ROOT|g" \
-      -e "s|@@PROJECT_ESC@@|$PROJECT_ESC|g" \
-      -e "s|@@HOME@@|$HOME_DIR|g" \
-      -e "s|@@RUNTIME@@|$UW_RUNTIME_ROOT|g" \
-      -e "s|@@GIT_DIR@@|$UW_PROJECT_ROOT/.git|g" \
-      "$src" > "$out.tmp"
-  mv "$out.tmp" "$out"
-  chmod 600 "$out"
+  python3 "$TOOL_ROOT/bin/render-template.py" "$src" "$out" 600 \
+    "PROJECT=$UW_PROJECT_ROOT" \
+    "HOME=$HOME_DIR" \
+    "RUNTIME=$UW_RUNTIME_ROOT" \
+    "GIT_DIR=$UW_PROJECT_ROOT/.git" \
+    "SENSITIVE_RULES=$SENSITIVE_RULES"
   echo "rendered sandbox/$name.sb"
 }
 
@@ -39,27 +37,19 @@ for p in local net git-local git-net; do render_sb "$p"; done
 
 render_prefix() {
   local out="$SBX/sandbox-prefix.sh"
-  sed -e "s|@@TOOL_ROOT@@|$TOOL_ROOT|g" \
-      -e "s|@@RUNTIME@@|$UW_RUNTIME_ROOT|g" \
-      -e "s|@@TMPBASE@@|/private/tmp/upstream-watch-$UW_SLUG|g" \
-      -e "s|@@SLUG@@|$UW_SLUG|g" \
-      -e "s|@@GIT_DIR@@|$UW_PROJECT_ROOT/.git|g" \
-      "$TOOL_ROOT/templates/sandbox-prefix.sh.tmpl" > "$out.tmp"
-  mv "$out.tmp" "$out"
-  chmod 500 "$out"
+  python3 "$TOOL_ROOT/bin/render-template.py" "$TOOL_ROOT/templates/sandbox-prefix.sh.tmpl" "$out" 500 \
+    "TOOL_ROOT=$TOOL_ROOT" "RUNTIME=$UW_RUNTIME_ROOT" \
+    "TMPBASE=/private/tmp/upstream-watch-$UW_SLUG" "SLUG=$UW_SLUG" \
+    "GIT_DIR=$UW_PROJECT_ROOT/.git"
   echo "rendered sandbox/sandbox-prefix.sh"
 }
 
 render_run() {
   local out="$SBX/sandbox-run.sh"
-  sed -e "s|@@TOOL_ROOT@@|$TOOL_ROOT|g" \
-      -e "s|@@RUNTIME@@|$UW_RUNTIME_ROOT|g" \
-      -e "s|@@TMPBASE@@|/private/tmp/upstream-watch-$UW_SLUG|g" \
-      -e "s|@@SLUG@@|$UW_SLUG|g" \
-      -e "s|@@GIT_DIR@@|$UW_PROJECT_ROOT/.git|g" \
-      "$TOOL_ROOT/templates/sandbox-run.sh.tmpl" > "$out.tmp"
-  mv "$out.tmp" "$out"
-  chmod 500 "$out"
+  python3 "$TOOL_ROOT/bin/render-template.py" "$TOOL_ROOT/templates/sandbox-run.sh.tmpl" "$out" 500 \
+    "TOOL_ROOT=$TOOL_ROOT" "RUNTIME=$UW_RUNTIME_ROOT" \
+    "TMPBASE=/private/tmp/upstream-watch-$UW_SLUG" "SLUG=$UW_SLUG" \
+    "GIT_DIR=$UW_PROJECT_ROOT/.git"
   echo "rendered sandbox/sandbox-run.sh"
 }
 
@@ -121,6 +111,8 @@ render_plists() {
     local suffix label script
     suffix="$(jq -r --arg j "$job" '.launchd.labelSuffixes[$j] // $j' "$UW_PROFILE_JSON")"
     label="$(jq -r --arg s "$suffix" '.launchd.labelPrefix + "." + $s' "$UW_PROFILE_JSON")"
+    [[ "$label" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "render: invalid launchd label: $label" >&2; exit 1; }
+    [[ "$label" == "$(uw_cfg .launchd.labelPrefix)".* ]] || { echo "render: label outside prefix: $label" >&2; exit 1; }
     case "$job" in
       watch)    script="bin/watch.sh" ;;
       apply)    script="bin/apply-on-decision.sh" ;;
@@ -130,9 +122,14 @@ render_plists() {
       *)        script="" ;;
     esac
     script="$(jq -r --arg j "$job" --arg d "$script" '.launchd.jobs[$j].script // $d' "$UW_PROFILE_JSON")"
-    [[ -n "$script" && -f "$TOOL_ROOT/$script" ]] || { echo "render: missing script for $job: $script" >&2; exit 1; }
+    [[ "$script" =~ ^bin/[A-Za-z0-9._/-]+\.(sh|py)$ && "$script" != *..* ]] \
+      || { echo "render: invalid launchd script for $job: $script" >&2; exit 1; }
+    local real_script
+    real_script="$(realpath "$TOOL_ROOT/$script" 2>/dev/null || true)"
+    [[ -n "$real_script" && "$real_script" == "$TOOL_ROOT"/* && -f "$real_script" ]] \
+      || { echo "render: script escapes the tool root: $script" >&2; exit 1; }
     local out="$PLIST_DIR/$label.plist"
-    UW_LABEL="$label" UW_SCRIPT="$TOOL_ROOT/$script" UW_JOB="$job" \
+    UW_LABEL="$label" UW_SCRIPT="$real_script" UW_JOB="$job" \
       python3 "$TOOL_ROOT/bin/render-plist.py" "$UW_PROFILE_JSON" > "$out.tmp"
     mv "$out.tmp" "$out"; chmod 600 "$out"
     plutil -lint "$out" >/dev/null || { echo "render: invalid plist $out" >&2; exit 1; }

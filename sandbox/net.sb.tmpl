@@ -33,7 +33,6 @@
   (literal "/dev/console"))
 
 (deny file-read*
-  (subpath "@@PROJECT@@/data")
   (subpath "@@HOME@@/.ssh")
   (subpath "@@HOME@@/.aws")
   (subpath "@@HOME@@/.gnupg")
@@ -46,4 +45,4 @@
   (literal "@@HOME@@/.docker/config.json")
   (literal "@@HOME@@/.kube/config"))
 (allow file-read* (subpath "@@HOME@@/.claude/hooks"))
-(deny file-read* (regex #"^@@PROJECT_ESC@@(/.*)?/\.env(\.[^/]*)?$"))
+@@SENSITIVE_RULES@@

@@ -77,7 +77,7 @@ target_ecosystem() {
 }
 
 # 永不自动实施：pinned / vendored / 数据源。与 classify.sh 的 DENY 保持一致。
-DENY_TARGETS=(scrcpy MaaCore maa-cli MaaResource ArknightsGameData islandcn)
+mapfile -t DENY_TARGETS < <(jq -r '.policy.denyAutoApply[]?' "$UW_PROFILE_JSON" 2>/dev/null)
 
 # 收集待实施 target：decisions.md 里 `| apply |` 的行，字段 2 是 target。
 # agent 不再写 decisions.md；这里仍对每一行做 DENY / targets.json / 生态校验，
@@ -199,8 +199,8 @@ mkdir -p "$WATCH_DIR/cache/go-build" "$WATCH_DIR/cache/go-mod" "$WATCH_DIR/cache
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 APPLY_TAB="$(uw_cfg .herdr.tabs.apply)"
 CONCURRENCY="$(jq -r '.maxParallel // 4' "$STATE")"
-MAX_TURNS="$(uw_cfg '.herdr.applyMaxTurns // 150')"
-MAX_BUDGET="$(uw_cfg '.herdr.applyMaxBudgetUsd // 6')"
+MAX_TURNS="$(uw_cfg '.budgets.apply.maxTurns // .herdr.applyMaxTurns // 150')"
+MAX_BUDGET="$(uw_cfg '.budgets.apply.maxBudgetUsd // .herdr.applyMaxBudgetUsd // 6')"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
   '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"
