@@ -218,7 +218,7 @@ if [[ -z "$ENABLED_JOBS" ]]; then
 else
   printf '%s\n' "$ENABLED_JOBS"
   LABEL_PREFIX="$(uw_cfg .launchd.labelPrefix)"
-  if launchctl list 2>/dev/null | grep -q "$LABEL_PREFIX"; then
+  if launchctl list 2>/dev/null | grep "$LABEL_PREFIX" >/dev/null; then
     info "launchd：已加载（$LABEL_PREFIX.*）"
   else
     warn "launchd：没有找到 $LABEL_PREFIX.* 任务"

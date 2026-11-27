@@ -124,7 +124,7 @@ fetch_origin() {
 }
 fetch_origin || { log "ERROR: git fetch 连续失败，本轮放弃"; exit 1; }
 
-if ! git worktree list --porcelain | grep -qx "worktree $MERGE_WT"; then
+if ! git worktree list --porcelain | grep -x "worktree $MERGE_WT" >/dev/null; then
   git worktree add --detach "$MERGE_WT" origin/main >>"$LOG" 2>&1 \
     || { log "ERROR: 创建 merge worktree 失败"; exit 1; }
 else

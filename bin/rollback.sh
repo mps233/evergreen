@@ -81,7 +81,7 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 
-if git worktree list --porcelain | grep -qx "worktree $WT"; then
+if git worktree list --porcelain | grep -x "worktree $WT" >/dev/null; then
   git -C "$WT" reset --hard origin/main >>"$LOG" 2>&1
 else
   if [[ -e "$WT" ]]; then
