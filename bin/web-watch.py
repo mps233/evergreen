@@ -183,6 +183,8 @@ def source_by_slug(slug: str) -> dict:
 
 class TextExtractor(HTMLParser):
     SKIP = {"script", "style", "noscript", "template", "svg"}
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+            "meta", "param", "source", "track", "wbr"}
 
     def __init__(self, selector: str):
         super().__init__(convert_charrefs=True)
@@ -195,6 +197,8 @@ class TextExtractor(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
+        if tag in self.VOID:
+            return
         self.depth += 1
         if self.skip_depth is not None:
             return

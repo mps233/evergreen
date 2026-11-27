@@ -14,7 +14,7 @@ cd ~/Projects/upstream-watch
 
 bin/uw -p la-pluma status          # 当前状态、待办、调度、磁盘
 bin/uw -p la-pluma pending         # 待决定 / 待实施 / 待合并
-bin/uw -p la-pluma dashboard       # 本地面板 http://127.0.0.1:8787/
+bin/uw -p la-pluma dashboard       # 本地面板 http://127.0.0.1:8790/
 bin/uw -p la-pluma doctor          # profile、工具链、沙箱检查
 ```
 
@@ -22,7 +22,7 @@ bin/uw -p la-pluma doctor          # profile、工具链、沙箱检查
 
 ## 面板
 
-`bin/uw -p <slug> dashboard [--port 8787] [--no-open]`
+`bin/uw -p <slug> dashboard [--port 8790] [--no-open]`
 
 - 只绑定 `127.0.0.1`，不暴露到局域网。
 - 总览：最近巡检/实施/合并、待办数量、launchd 状态。

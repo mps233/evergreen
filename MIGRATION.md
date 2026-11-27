@@ -42,7 +42,7 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
   - automatic rollback is no longer available (`cutover.sh --rollback` refuses).
   - legacy watch agents closed; live profile uses `uw` / `uw-apply` prefixes.
 - [ ] Phase 7 — rollback drill, 7-day acceptance, archive/removal (acceptance 2026-11-28 → 2026-12-04; first daily 2026-11-28 09:07)
-  - [x] local dashboard (`uw dashboard`, 127.0.0.1:8787) and managed web-page sources (fetch/selector/diff/keyword, SSRF guards); added 2026-11-27.
+  - [x] local dashboard (`uw dashboard`, 127.0.0.1:8790) and managed web-page sources (fetch/selector/diff/keyword, SSRF guards); added 2026-11-27.
   - [x] hardcode cleanup: git remote/base/branchPrefix come from the profile in every shell script; PATH uses `$HOME`; guard test env comes from `packageManagers.npm.testEnv`; sandbox sensitive paths render from the profile; renderer validates labels/scripts/I/O paths; core prompts, notifications, facts and tests are project-neutral (self-contained fixture).
 
 The live system is still the in-project copy. Nothing in launchd or the live runtime has been changed.
