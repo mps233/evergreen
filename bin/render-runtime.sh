@@ -127,7 +127,10 @@ render_plists() {
       activity) script="bin/activity-watch.sh" ;;
       research) script="bin/research-watch.sh" ;;
       status)   script="bin/status-watch.sh" ;;
+      *)        script="" ;;
     esac
+    script="$(jq -r --arg j "$job" --arg d "$script" '.launchd.jobs[$j].script // $d' "$UW_PROFILE_JSON")"
+    [[ -n "$script" && -f "$TOOL_ROOT/$script" ]] || { echo "render: missing script for $job: $script" >&2; exit 1; }
     local out="$PLIST_DIR/$label.plist"
     UW_LABEL="$label" UW_SCRIPT="$TOOL_ROOT/$script" UW_JOB="$job" \
       python3 "$TOOL_ROOT/bin/render-plist.py" "$UW_PROFILE_JSON" > "$out.tmp"
