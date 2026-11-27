@@ -18,6 +18,7 @@ TODAY="$(date +%Y-%m-%d)"
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
 LOG="$LOG_DIR/run-$TODAY.log"
 
+export HERDR_ENV=0
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
@@ -121,7 +122,6 @@ for GID in "${GROUP_IDS[@]}"; do
     herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
       --permission-mode dontAsk \
       --settings "$SETTINGS" \
-      --setting-sources project \
       --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1 \
       || { log "ERROR: 启动 $AGENT 失败"; continue; }
   fi

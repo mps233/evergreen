@@ -18,6 +18,7 @@ STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
 LOG="$LOG_DIR/research-$TODAY.log"
 REPORT="$WATCH_DIR/reports/research-$TODAY.md"
 
+export HERDR_ENV=0
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
@@ -97,7 +98,6 @@ if [[ -z "$AGENT_STATUS" ]]; then
   if ! herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
     --permission-mode dontAsk \
     --settings "$SETTINGS" \
-      --setting-sources project \
     --max-turns 60 --max-budget-usd 2 >>"$LOG" 2>&1; then
     log "ERROR: 启动 $AGENT 失败"
     exit 1

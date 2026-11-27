@@ -46,4 +46,5 @@
   (literal "@@HOME@@/.git-credentials")
   (literal "@@HOME@@/.docker/config.json")
   (literal "@@HOME@@/.kube/config"))
+(allow file-read* (subpath "@@HOME@@/.claude/hooks"))
 (deny file-read* (regex #"^@@PROJECT_ESC@@(/.*)?/\.env(\.[^/]*)?$"))

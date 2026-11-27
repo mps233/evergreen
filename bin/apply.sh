@@ -20,6 +20,7 @@ DECISIONS="${UPSTREAM_DECISIONS_FILE:-$WATCH_DIR/decisions.md}"
 SANDBOX_PREFIX="$UW_GENERATED/sandbox/sandbox-prefix.sh"
 SETTINGS="$UW_GENERATED/settings/apply-settings.json"
 
+export HERDR_ENV=0
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
@@ -212,7 +213,7 @@ if [[ -z "$TAB_ID" ]]; then
     log "DRY: 会创建 tab $APPLY_TAB"
     TAB_ID="DRY"
   else
-    TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" --label "$APPLY_TAB" --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --no-focus)"
+    TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" --label "$APPLY_TAB" --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --env "HERDR_ENV=0" --no-focus)"
     TAB_ID="$(printf '%s' "$TAB_JSON" | jq -r '.result.tab.tab_id')"
   fi
 fi
@@ -240,13 +241,12 @@ for idx in "${!BATCHES[@]}"; do
       for attempt in 1 2 3; do
         # 只启动带 CLAUDE_CODE_SHELL_PREFIX 的新 pane；不要复用旧的无 env pane。
         SPLIT_JSON="$(herdr pane split "$BASE_PANE" --direction down --cwd "$ROOT" \
-          --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UW_APPLY_WORKTREE=$WT" --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --no-focus 2>/dev/null || true)"
+          --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UW_APPLY_WORKTREE=$WT" --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --env "HERDR_ENV=0" --no-focus 2>/dev/null || true)"
         NEW_PANE="$(printf '%s' "$SPLIT_JSON" | jq -r '.result.pane.pane_id // empty' 2>/dev/null || true)"
         if [[ -n "$NEW_PANE" ]]; then
           if herdr agent start "$AGENT" --kind claude --pane "$NEW_PANE" --timeout 300000 -- \
             --permission-mode dontAsk \
             --settings "$SETTINGS" \
-      --setting-sources project \
             --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
             --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1; then
             STARTED=1
