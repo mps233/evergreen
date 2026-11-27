@@ -44,9 +44,9 @@ NEXT_INDEX=$((FOCUS_INDEX + 1))
 
 log "=== research watch ${TODAY}（focus=${FOCUS}，dry-run=${DRY_RUN}） ==="
 
-WORKSPACE_LABEL="La-pluma"
-TAB_LABEL="Tech Research"
-AGENT="research-scout"
+WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
+TAB_LABEL="$(uw_cfg .herdr.tabs.research)"
+AGENT="$(uw_cfg .herdr.agentPrefix)-research"
 SETTINGS="$UW_GENERATED/settings/research-settings.json"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \

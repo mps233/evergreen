@@ -32,8 +32,8 @@ if [[ "$(jq -r '.enabled' "$STATE")" != "true" ]]; then
   exit 0
 fi
 
-WORKSPACE_LABEL="$(jq -r '.workspace' "$STATE")"
-TAB_LABEL="$(jq -r '.tabLabel' "$STATE")"
+WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
+TAB_LABEL="$(uw_cfg .herdr.tabs.watch)"
 SETTINGS="$UW_GENERATED/settings/claude-settings.json"
 
 GROUP_IDS=($(jq -r 'keys[]' "$GROUPS_FILE"))
@@ -50,7 +50,7 @@ fi
 # state.json 的 installed 只是基线；每次巡检前从 lockfile/go.mod/maa version
 # 重新同步，避免 pinned 工具（MaaCore / scrcpy）和已合并的依赖被重复报告。
 git -C "$ROOT" fetch origin main >> "$LOG" 2>&1 || log "WARN: fetch origin main 失败，sync 回退本地 checkout"
-bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >> "$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+[[ "$(uw_cfg 'if .git.syncLocalMain == null then true else .git.syncLocalMain end')" == "true" ]] && bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >> "$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
 python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >> "$LOG" 2>&1 || log "WARN: installed 同步失败"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
@@ -84,7 +84,7 @@ BASE_PANE="$(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
 # 1. 确保每组 agent 存在（复用已有 agent；缺的找空闲 shell 或切分 pane）
 AGENTS=()
 for GID in "${GROUP_IDS[@]}"; do
-  AGENT="upstream-$GID"
+  AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
   if ! herdr agent get "$AGENT" >/dev/null 2>&1; then
     PANE="$(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
       '.result.panes[] | select(.tab_id==$tab and (.agent==null)) | .pane_id' | head -1)"
@@ -116,10 +116,10 @@ group_label() {
   esac
 }
 for GID in "${GROUP_IDS[@]}"; do
-  AGENT="upstream-$GID"
+  AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
   PANE_ID="$(herdr agent get "$AGENT" 2>/dev/null | jq -r '.result.agent.pane_id // empty' || true)"
   [[ -n "$PANE_ID" ]] || continue
-  LABEL="$(group_label "$GID")"
+  LABEL="$(jq -r --arg g "$GID" '.herdr.groupDisplayNames[$g] // $g' "$UW_PROFILE_JSON")"
   herdr pane rename "$PANE_ID" "$LABEL" >>"$LOG" 2>&1 || true
   herdr pane report-metadata "$PANE_ID" --source herdr:claude --title "$LABEL" --display-agent "$LABEL" --token "topic=$LABEL" >>"$LOG" 2>&1 || true
   # The mobile session list follows the terminal title, not the pane label.
@@ -127,17 +127,20 @@ for GID in "${GROUP_IDS[@]}"; do
   herdr agent prompt "$AGENT" "/rename $LABEL" >>"$LOG" 2>&1 || true
 done
 
-# 清掉历史遗留的空 shell pane；巡检只保留四个 agent pane。
+# 清掉本 tab 里历史遗留的空 shell pane；只有 profile 允许时才做（默认关闭，
+# 避免关掉不是本工具创建的 pane）。
+if [[ "$(uw_cfg 'if .herdr.closeUnusedPanes == null then false else .herdr.closeUnusedPanes end')" == "true" ]]; then
 while IFS= read -r pane; do
   [[ -n "$pane" ]] || continue
   herdr pane close "$pane" >>"$LOG" 2>&1 || true
 done < <(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
   '.result.panes[] | select(.tab_id==$tab and .agent==null) | .pane_id')
+fi
 
 # 2. 并行提交 prompt（不等待；失败重试一次）
 SUBMIT_PIDS=()
 for GID in "${GROUP_IDS[@]}"; do
-  AGENT="upstream-$GID"
+  AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
   TARGETS="$(jq -r --arg g "$GID" '.[$g] | join("、")' "$GROUPS_FILE")"
   PARTIAL="$WATCH_DIR/reports/$TODAY-$GID.md"
   # 长指令不再塞进会话；agent 自己读文件，首条消息只带本轮参数。

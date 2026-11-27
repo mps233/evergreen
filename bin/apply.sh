@@ -18,7 +18,6 @@ STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
 LOG="$LOG_DIR/apply-$TODAY.log"
 DECISIONS="${UPSTREAM_DECISIONS_FILE:-$WATCH_DIR/decisions.md}"
 SANDBOX_PREFIX="$UW_GENERATED/sandbox/sandbox-prefix.sh"
-SANDBOX_VERSION="sbx4"
 SETTINGS="$UW_GENERATED/settings/apply-settings.json"
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -187,8 +186,8 @@ jq -e --arg p "$SANDBOX_PREFIX" '.env.CLAUDE_CODE_SHELL_PREFIX == $p' "$SETTINGS
 "$SANDBOX_PREFIX" /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-prefix preflight 失败'
 mkdir -p "$WATCH_DIR/cache/go-build" "$WATCH_DIR/cache/go-mod" "$WATCH_DIR/cache/go-path" "$WATCH_DIR/cache/npm"
 
-WORKSPACE_LABEL="$(jq -r '.workspace' "$STATE")"
-APPLY_TAB="$(jq -r '.applyTabLabel' "$STATE")"
+WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
+APPLY_TAB="$(uw_cfg .herdr.tabs.apply)"
 CONCURRENCY="$(jq -r '.maxParallel // 4' "$STATE")"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
@@ -219,7 +218,7 @@ for idx in "${!BATCHES[@]}"; do
   BATCH_NAME="${BATCH%%|*}"
   BATCH_TARGETS="${BATCH#*|}"
   SAFE="$BATCH_NAME"
-  AGENT="apply-$SANDBOX_VERSION-$BATCH_NAME"
+  AGENT="$(uw_cfg .herdr.applyAgentPrefix)-$BATCH_NAME"
   WT="$WATCH_DIR/worktrees/$BATCH_NAME-$STAMP_SAFE"
   BRANCH="upstream-watch/$BATCH_NAME-$STAMP_SAFE"
 

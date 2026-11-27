@@ -40,9 +40,9 @@ fi
 
 log "=== activity watch ${TODAY}（dry-run=${DRY_RUN}） ==="
 
-WORKSPACE_LABEL="La-pluma"
-TAB_LABEL="Arknights Activity"
-AGENT="activity-watch"
+WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
+TAB_LABEL="$(uw_cfg .herdr.tabs.activity)"
+AGENT="$(uw_cfg .herdr.agentPrefix)-activity"
 SETTINGS="$UW_GENERATED/settings/activity-settings.json"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
