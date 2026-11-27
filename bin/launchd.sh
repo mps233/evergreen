@@ -40,6 +40,7 @@ case "$cmd" in
       cp "$f" "$AGENTS_DIR/$label.plist"
       chmod 600 "$AGENTS_DIR/$label.plist"
       launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+      launchctl enable "gui/$(id -u)/$label" 2>/dev/null || true
       launchctl bootstrap "gui/$(id -u)" "$AGENTS_DIR/$label.plist"
       echo "installed $label"
     done

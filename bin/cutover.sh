@@ -61,7 +61,9 @@ apply() {
   "$TOOL_ROOT/bin/launchd.sh" install
   for label in "${LEGACY_LABELS[@]}"; do
     launchctl bootout "gui/$UID_NUM/$label" 2>/dev/null || true
-    echo "booted out legacy $label"
+    # bootout only affects this session; disable persists across login/reboot.
+    launchctl disable "gui/$UID_NUM/$label" 2>/dev/null || true
+    echo "booted out and disabled legacy $label"
   done
 }
 
@@ -71,10 +73,13 @@ rollback() {
     local label; label="$(/usr/libexec/PlistBuddy -c 'Print :Label' "$f" 2>/dev/null)"
     [[ -n "$label" ]] || continue
     launchctl bootout "gui/$UID_NUM/$label" 2>/dev/null || true
-    echo "booted out new $label"
+    launchctl disable "gui/$UID_NUM/$label" 2>/dev/null || true
+    rm -f "$HOME/Library/LaunchAgents/$label.plist"
+    echo "booted out and removed new $label"
   done
   for label in "${LEGACY_LABELS[@]}"; do
     local f; f="$(legacy_plist "$label")"
+    launchctl enable "gui/$UID_NUM/$label" 2>/dev/null || true
     [[ -f "$f" ]] || { echo "WARN 缺少 legacy plist：$f"; continue; }
     launchctl bootstrap "gui/$UID_NUM" "$f" 2>/dev/null \
       || echo "WARN 无法 bootstrap ${label}（可能仍加载）"
