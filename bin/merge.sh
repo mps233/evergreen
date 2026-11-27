@@ -273,9 +273,10 @@ run_verify_steps() {
     profile="$(uw_cfg ".verify.merge[$i].profile")"
     local -a cmd=()
     mapfile -t cmd < <(uw_cfg ".verify.merge[$i].cmd[]" | sed "s|@WT@|$wt|g; s|{worktree}|$wt|g")
-    local -a envs=()
+    local -a envs=() prefix=()
     mapfile -t envs < <(uw_cfg ".verify.merge[$i].env // {} | to_entries[] | .key + \"=\" + .value" 2>/dev/null)
-    if ( cd "$wt" && "$SANDBOX_RUN" "$stage" "$profile" env "${envs[@]:-}" "${cmd[@]}" ) >>"$LOG" 2>&1; then
+    (( ${#envs[@]} > 0 )) && prefix=(env "${envs[@]}")
+    if ( cd "$wt" && "$SANDBOX_RUN" "$stage" "$profile" "${prefix[@]}" "${cmd[@]}" ) >>"$LOG" 2>&1; then
       log "  ✅ $name"
     else
       log "  ❌ $name"
