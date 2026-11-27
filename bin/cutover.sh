@@ -1,0 +1,89 @@
+#!/opt/homebrew/bin/bash
+# Cut over (or roll back) the launchd jobs for the active profile.
+# Default is a read-only check. --apply installs the new namespace and unloads
+# the legacy jobs; --rollback reverses that. Old files are never deleted.
+
+set -euo pipefail
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=bin/lib/common.sh
+source "$TOOL_ROOT/bin/lib/common.sh"
+
+MODE=check
+case "${1:-}" in
+  --apply) MODE=apply ;;
+  --rollback) MODE=rollback ;;
+  --check|'') MODE=check ;;
+  *) echo "用法: cutover.sh [--check|--apply|--rollback]" >&2; exit 2 ;;
+esac
+
+PLIST_DIR="$UW_GENERATED/launchd"
+LEGACY_DIR="$(uw_cfg '.launchd.legacyPlistDir // ""')"
+mapfile -t LEGACY_LABELS < <(uw_cfg '.launchd.legacyLabels // [] | .[]')
+UID_NUM="$(id -u)"
+
+new_labels() {
+  local f
+  for f in "$PLIST_DIR"/*.plist; do
+    [[ -f "$f" ]] || continue
+    /usr/libexec/PlistBuddy -c 'Print :Label' "$f" 2>/dev/null || true
+  done
+}
+
+legacy_plist() {
+  local label="$1"
+  printf '%s/%s.plist' "$LEGACY_DIR" "$label"
+}
+
+check() {
+  local ok=1
+  [[ -d "$PLIST_DIR" ]] || { echo "缺少新 plist 目录：$PLIST_DIR（先运行 uw render）"; ok=0; }
+  for f in "$PLIST_DIR"/*.plist; do
+    [[ -f "$f" ]] || continue
+    if plutil -lint "$f" >/dev/null 2>&1; then
+      echo "OK    new  $(basename "$f" .plist)"
+    else
+      echo "FAIL  new  $(basename "$f" .plist) 无效"; ok=0
+    fi
+  done
+  for label in "${LEGACY_LABELS[@]}"; do
+    local f; f="$(legacy_plist "$label")"
+    if [[ -f "$f" ]]; then
+      echo "OK    legacy $label（可回滚）"
+    else
+      echo "WARN  legacy $label 缺失：$f"; ok=0
+    fi
+  done
+  (( ok )) || return 1
+}
+
+apply() {
+  check >/dev/null || { echo "预检失败，未做任何变更"; check; exit 1; }
+  "$TOOL_ROOT/bin/launchd.sh" install
+  for label in "${LEGACY_LABELS[@]}"; do
+    launchctl bootout "gui/$UID_NUM/$label" 2>/dev/null || true
+    echo "booted out legacy $label"
+  done
+}
+
+rollback() {
+  for f in "$PLIST_DIR"/*.plist; do
+    [[ -f "$f" ]] || continue
+    local label; label="$(/usr/libexec/PlistBuddy -c 'Print :Label' "$f" 2>/dev/null)"
+    [[ -n "$label" ]] || continue
+    launchctl bootout "gui/$UID_NUM/$label" 2>/dev/null || true
+    echo "booted out new $label"
+  done
+  for label in "${LEGACY_LABELS[@]}"; do
+    local f; f="$(legacy_plist "$label")"
+    [[ -f "$f" ]] || { echo "WARN 缺少 legacy plist：$f"; continue; }
+    launchctl bootstrap "gui/$UID_NUM" "$f" 2>/dev/null \
+      || echo "WARN 无法 bootstrap $label（可能仍加载）"
+    echo "restored legacy $label"
+  done
+}
+
+case "$MODE" in
+  check) echo "== cutover check ($UW_SLUG) =="; check ;;
+  apply) apply ;;
+  rollback) rollback ;;
+esac
