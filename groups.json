@@ -1,0 +1,39 @@
+{
+  "runtime": [
+    "MaaCore",
+    "maa-cli",
+    "scrcpy",
+    "mygo"
+  ],
+  "frontend-ui": [
+    "liquid-glass",
+    "islandcn",
+    "react",
+    "lucide",
+    "recharts",
+    "react-virtuoso",
+    "@hello-pangea/dnd",
+    "react-command-palette"
+  ],
+  "build-tooling": [
+    "vite",
+    "typescript",
+    "typescript-eslint",
+    "vitest",
+    "@vitest/coverage-v8",
+    "tailwindcss",
+    "@testing-library/react",
+    "@testing-library/user-event"
+  ],
+  "libs-data": [
+    "pion/webrtc",
+    "motion",
+    "lisse",
+    "zustand",
+    "budoux",
+    "hugeicons",
+    "webp-go-pure",
+    "MaaResource",
+    "ArknightsGameData"
+  ]
+}

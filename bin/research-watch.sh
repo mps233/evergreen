@@ -1,0 +1,124 @@
+#!/bin/bash
+# 技术研究探索：独立的本地工作流，主动发现可接入的新技术，只出提案。
+# 不修改代码、不安装依赖、不触发实施/合并。
+set -euo pipefail
+
+ROOT="/Users/miaopasi/La-pluma"
+WATCH_DIR="$ROOT/.agents/upstream-watch"
+STATE="$WATCH_DIR/research-state.json"
+LOG_DIR="$WATCH_DIR/logs"
+TODAY="$(date +%Y-%m-%d)"
+STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
+LOG="$LOG_DIR/research-$TODAY.log"
+REPORT="$WATCH_DIR/reports/research-$TODAY.md"
+
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+DRY_RUN=0
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
+
+mkdir -p "$LOG_DIR" "$WATCH_DIR/reports"
+
+# 研究线也有自己的开关，并服从主开关 state.json。
+if [[ "$(jq -r '.enabled // true' "$STATE")" != "true" ]]; then
+  log "research-state.json 里 enabled=false，退出"
+  exit 0
+fi
+MAIN_STATE="$WATCH_DIR/state.json"
+if [[ -f "$MAIN_STATE" && "$(jq -r '.enabled // true' "$MAIN_STATE")" != "true" ]]; then
+  log "主开关 state.json enabled=false，退出"
+  exit 0
+fi
+
+FOCUSES=("frontend" "backend-maa" "tooling-security")
+FOCUS_INDEX="$(jq -r '.focusIndex // 0' "$STATE")"
+FOCUS="${FOCUSES[$((FOCUS_INDEX % ${#FOCUSES[@]}))]}"
+NEXT_INDEX=$((FOCUS_INDEX + 1))
+
+log "=== research watch ${TODAY}（focus=${FOCUS}，dry-run=${DRY_RUN}） ==="
+
+WORKSPACE_LABEL="La-pluma"
+TAB_LABEL="Tech Research"
+AGENT="research-scout"
+SETTINGS="$WATCH_DIR/research-settings.json"
+
+WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
+  '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"
+[[ -n "$WS_ID" ]] || { log "ERROR: 找不到 workspace $WORKSPACE_LABEL"; exit 1; }
+
+TAB_ID="$(herdr tab list --workspace "$WS_ID" | jq -r --arg label "$TAB_LABEL" \
+  '.result.tabs[] | select(.label==$label) | .tab_id' | head -1)"
+if [[ -z "$TAB_ID" ]]; then
+  if [[ $DRY_RUN -eq 1 ]]; then
+    log "DRY: 会创建 tab $TAB_LABEL"
+    TAB_ID="DRY"
+  else
+    TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" --label "$TAB_LABEL" --no-focus)"
+    TAB_ID="$(printf '%s' "$TAB_JSON" | jq -r '.result.tab.tab_id')"
+  fi
+fi
+log "tab=$TAB_ID"
+
+if [[ $DRY_RUN -eq 1 ]]; then
+  printf '  · 焦点 %s，agent %s，报告写到 %s\n' "$FOCUS" "$AGENT" "$REPORT"
+  exit 0
+fi
+
+PANE="$(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
+  '.result.panes[] | select(.tab_id==$tab) | .pane_id' | head -1)"
+[[ -n "$PANE" ]] || { log "ERROR: tab $TAB_ID 没有 pane"; exit 1; }
+
+AGENT_STATUS="$(herdr agent get "$AGENT" 2>/dev/null | jq -r '.result.agent.agent_status // empty' || true)"
+if [[ "$AGENT_STATUS" == "working" ]]; then
+  log "上一轮研究还在跑，跳过本轮"
+  exit 0
+fi
+if [[ "$AGENT_STATUS" == "blocked" ]]; then
+  log "研究 agent 卡在权限对话框，跳过本轮"
+  bash "$WATCH_DIR/bin/notify.sh" "技术研究需要处理" --body "打开 $TAB_LABEL" --sound request || true
+  exit 0
+fi
+
+if [[ -z "$AGENT_STATUS" ]]; then
+  if ! herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
+    --permission-mode dontAsk \
+    --settings "$SETTINGS" \
+    --max-turns 60 --max-budget-usd 2 >>"$LOG" 2>&1; then
+    log "ERROR: 启动 $AGENT 失败"
+    exit 1
+  fi
+  sleep 3
+fi
+
+PROMPT="请读取并执行 $WATCH_DIR/research-prompt.md。本轮参数：
+- 焦点：${FOCUS}
+- 日期：${TODAY}
+- 报告：${REPORT}
+- 状态：${STATE}
+- 先读完整 research-prompt.md，再执行；只读，只写研究报告/状态；不安装、不改代码。
+"
+if ! herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 1800000 >>"$LOG" 2>&1; then
+  log "研究 agent 结束但状态非 done"
+fi
+
+if [[ ! -f "$REPORT" ]]; then
+  REPORT="$(ls -t "$WATCH_DIR"/reports/research-*.md 2>/dev/null | head -1 || true)"
+fi
+
+PROPOSALS=0
+if [[ -n "${REPORT:-}" && -f "$REPORT" ]]; then
+  PROPOSALS=$(grep -cE '^### .*(adopt-candidate|research)' "$REPORT" || true)
+  log "报告：${REPORT}（提案 ${PROPOSALS:-0} 条）"
+  bash "$WATCH_DIR/bin/notify.sh" "技术研究 ${TODAY}" \
+    --body "焦点 ${FOCUS}；提案 ${PROPOSALS:-0} 条" --sound request || true
+else
+  log "未生成研究报告"
+  bash "$WATCH_DIR/bin/notify.sh" "技术研究未生成报告" --body "查看 $TAB_LABEL" --sound request || true
+fi
+
+jq --arg ts "$STAMP" --arg report "${REPORT:-}" --arg focus "$FOCUS" --argjson next "$NEXT_INDEX" \
+  '.lastRun = {at: $ts, status: "ok", focus: $focus, report: $report} | .focusIndex = $next' \
+  "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+
+log "=== done ==="

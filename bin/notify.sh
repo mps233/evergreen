@@ -1,0 +1,56 @@
+#!/bin/bash
+# Notification helper: try herdr, then fall back to macOS notifications.
+# Usage: notify.sh "Title" --body "Body" [--sound request] [--dry-run]
+# Exit 0 if at least one channel accepted it, 1 otherwise.
+
+set -u
+
+title="${1:-La Pluma 上游维护}"
+shift || true
+body=""
+dry_run=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --body) body="${2:-}"; shift 2 || shift ;;
+    --sound) shift 2 || shift ;;
+    --dry-run) dry_run=1; shift ;;
+    *) shift ;;
+  esac
+done
+
+escape_applescript() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+if (( dry_run )); then
+  printf 'notify: title=%s body=%s\n' "$title" "$body"
+  command -v herdr >/dev/null 2>&1 && printf '  herdr: yes\n' || printf '  herdr: no\n'
+  command -v osascript >/dev/null 2>&1 && printf '  osascript: yes\n' || printf '  osascript: no\n'
+  command -v terminal-notifier >/dev/null 2>&1 && printf '  terminal-notifier: yes\n' || printf '  terminal-notifier: no\n'
+  exit 0
+fi
+
+if command -v herdr >/dev/null 2>&1; then
+  out="$(herdr notification show "$title" --body "$body" --sound request 2>&1 || true)"
+  if [[ "$out" == *'"shown":true'* ]]; then
+    exit 0
+  fi
+  # Any non-"shown":true answer (including {"reason":"disabled"}) falls through
+  # to the macOS channels instead of silently dropping the notification.
+fi
+
+if command -v osascript >/dev/null 2>&1; then
+  if osascript -e "display notification \"$(escape_applescript "$body")\" with title \"$(escape_applescript "$title")\"" >/dev/null 2>&1; then
+    exit 0
+  fi
+fi
+
+if command -v terminal-notifier >/dev/null 2>&1; then
+  if terminal-notifier -title "$title" -message "$body" >/dev/null 2>&1; then
+    exit 0
+  fi
+fi
+
+printf '[%s] NOTIFY %s: %s\n' "$(date +%H:%M:%S)" "$title" "$body" >&2
+exit 1

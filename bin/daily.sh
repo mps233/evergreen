@@ -1,0 +1,79 @@
+#!/bin/bash
+# 每日流水线：巡检 → 自动分类 → 实施已有裁决 → 合并 main。
+# launchd 每天 09:07 调用。
+#
+# 需要你决定的条目由巡检 agent 在 Upstream Watch tab 直接问你；
+# 你回复后 agent 写入 decisions.md，launchd 的 WatchPaths 会触发
+# apply-on-decision.sh 实施并合并。这里只处理每天开始时已经存在的 apply 行。
+set -euo pipefail
+
+ROOT="/Users/miaopasi/La-pluma"
+WATCH_DIR="$ROOT/.agents/upstream-watch"
+STATE="$WATCH_DIR/state.json"
+LOG_DIR="$WATCH_DIR/logs"
+TODAY="$(date +%Y-%m-%d)"
+LOG="$LOG_DIR/daily-$TODAY.log"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+mkdir -p "$LOG_DIR"
+echo "[$(date +%H:%M:%S)] daily start" | tee -a "$LOG"
+
+step() {
+  local name="$1"; shift
+  if ! bash "$@" >>"$LOG" 2>&1; then
+    echo "[$(date +%H:%M:%S)] ${name} 失败，3 秒后重试" | tee -a "$LOG"
+    sleep 3
+    if ! bash "$@" >>"$LOG" 2>&1; then
+      echo "[$(date +%H:%M:%S)] ${name} 重试仍失败，继续下一步" | tee -a "$LOG"
+    fi
+  fi
+}
+
+step 巡检 "$WATCH_DIR/bin/watch.sh"
+
+# 日常维护（报告里标 | apply | 的）直接进实施队列，不打扰用户。
+# autoApply=false 时只巡检：不分类、不写 decisions、不触发实施。
+if [[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]]; then
+  REPORT="$WATCH_DIR/reports/$(date +%F).md"
+  if [[ -f "$REPORT" ]]; then
+    # classify.sh is Bash-3 compatible; /bin/bash avoids the transient
+    # /opt/homebrew/bin/bash "cannot execute binary" failure seen under launchd.
+    if ! /bin/bash "$WATCH_DIR/bin/classify.sh" "$REPORT" >>"$LOG" 2>&1; then
+      echo "[$(date +%H:%M:%S)] 自动分类 失败，3 秒后重试" | tee -a "$LOG"
+      sleep 3
+      if ! /bin/bash "$WATCH_DIR/bin/classify.sh" "$REPORT" >>"$LOG" 2>&1; then
+        echo "[$(date +%H:%M:%S)] 自动分类 重试仍失败，继续下一步" | tee -a "$LOG"
+      fi
+    fi
+  else
+    echo "[$(date +%H:%M:%S)] 没有本轮报告，跳过分类" | tee -a "$LOG"
+  fi
+else
+  echo "[$(date +%H:%M:%S)] autoApply=false，跳过自动分类" | tee -a "$LOG"
+fi
+
+# 需要决策的条目由巡检 agent 在 Upstream Watch tab 直接问；用户回复后
+# decisions.md 的修改会由 launchd WatchPaths 触发 apply-on-decision.sh。
+# 这里先消费本轮开始前已经存在的 apply 行。
+if [[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]]; then
+  # 和 WatchPaths 走同一个触发器：锁、apply、merge 是一条流水线，避免
+  # daily 与文件监听同时派发同一批 target。
+  step 实施 "$WATCH_DIR/bin/apply-on-decision.sh"
+else
+  echo "[$(date +%H:%M:%S)] autoApply=false，跳过实施" | tee -a "$LOG"
+fi
+
+step 合并 "$WATCH_DIR/bin/merge.sh"
+
+# 收尾时再同步一次：merge 可能刚推完，或在别的流程里推过。
+git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || true
+bash "$WATCH_DIR/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
+python3 "$WATCH_DIR/bin/sync-installed.py" >>"$LOG" 2>&1 || true
+
+# 空间回收与状态告警：两者都幂等/去重，失败不影响主流水线。
+bash "$WATCH_DIR/bin/gc.sh" --apply --days 1 >>"$LOG" 2>&1 \
+  || echo "[$(date +%H:%M:%S)] gc 失败（继续）" | tee -a "$LOG"
+bash "$WATCH_DIR/bin/status-watch.sh" >>"$LOG" 2>&1 \
+  || echo "[$(date +%H:%M:%S)] status-watch 失败（继续）" | tee -a "$LOG"
+
+echo "[$(date +%H:%M:%S)] daily done" | tee -a "$LOG"

@@ -1,0 +1,316 @@
+#!/bin/bash
+# 上游巡检 · 实施阶段（并行）：对 decisions.md 里标记 apply 的每个 target
+# 开一个独立 worktree + agent，改完跑验证、提交、推送到 upstream-watch/<target>。
+set -euo pipefail
+
+ROOT="/Users/miaopasi/La-pluma"
+WATCH_DIR="$ROOT/.agents/upstream-watch"
+STATE="$WATCH_DIR/state.json"
+LOG_DIR="$WATCH_DIR/logs"
+TODAY="$(date +%Y-%m-%d)"
+STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
+LOG="$LOG_DIR/apply-$TODAY.log"
+DECISIONS="${UPSTREAM_DECISIONS_FILE:-$WATCH_DIR/decisions.md}"
+SANDBOX_PREFIX="$WATCH_DIR/bin/sandbox-prefix.sh"
+SANDBOX_VERSION="sbx4"
+SETTINGS="$WATCH_DIR/apply-settings.json"
+
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+DRY_RUN=0
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
+run() { if [[ $DRY_RUN -eq 1 ]]; then printf '  $ %s\n' "$*"; else "$@"; fi; }
+
+mkdir -p "$LOG_DIR" "$WATCH_DIR/worktrees" "$WATCH_DIR/reports"
+
+[[ "$(jq -r '.enabled' "$STATE")" == "true" ]] || { log "已停用，退出"; exit 0; }
+[[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]] || { log "autoApply=false，退出（只巡检不改代码）"; exit 0; }
+
+# 同一个 target + 版本已经有 status=ok/merged 的 apply 记录时，不再派发。
+# daily 与 WatchPaths 可能在同一时刻触发；decisions 的 done 回写发生在 merge
+# 之后，这里用 JSON 记录补上这段空窗，避免重复分支和重复前端构建。
+already_applied() {
+  local target="$1" version="$2" f
+  for f in "$WATCH_DIR"/reports/apply-*.json; do
+    [[ -f "$f" ]] || continue
+    if jq -e --arg t "$target" --arg v "$version" '
+      (.status == "ok" or .status == "merged") and
+      ((.targets // [.target]) | index($t)) != null and
+      ((.version // (.versions[$t] // "")) == $v)
+    ' "$f" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+apply_line() {
+  local target="$1"
+  grep -F "| ${target} |" "$DECISIONS" 2>/dev/null | tail -1
+}
+
+apply_version() {
+  apply_line "$1" | awk -F'|' '{gsub(/^ +| +$/,"",$3); print $3}'
+}
+
+# 生态与 deny 规则必须在收集 target 之前就绪。
+TARGETS_FILE="$WATCH_DIR/targets.json"
+
+target_ecosystem() {
+  jq -r --arg t "$1" '.[$t].ecosystem // "unknown"' "$TARGETS_FILE" 2>/dev/null
+}
+
+# 永不自动实施：pinned / vendored / 数据源。与 classify.sh 的 DENY 保持一致。
+DENY_TARGETS=(scrcpy MaaCore maa-cli MaaResource ArknightsGameData islandcn)
+
+# 收集待实施 target：decisions.md 里 `| apply |` 的行，字段 2 是 target。
+# agent 不再写 decisions.md；这里仍对每一行做 DENY / targets.json / 生态校验，
+# 防止被注入的裁决行直接进入实施。
+mapfile -t RAW_TARGETS < <(grep '| apply |' "$DECISIONS" 2>/dev/null \
+  | awk -F'|' '{gsub(/^ +| +$/,"",$2); if ($2!="") print $2}' | sort -u)
+TARGETS=()
+for T in "${RAW_TARGETS[@]}"; do
+  for D in "${DENY_TARGETS[@]}"; do
+    if [[ "$T" == "$D" ]]; then
+      log "跳过 ${T}：pinned/vendored target 不进入自动实施"
+      continue 2
+    fi
+  done
+  if ! jq -e --arg t "$T" 'has($t)' "$TARGETS_FILE" >/dev/null 2>&1; then
+    log "跳过 ${T}：targets.json 未登记"
+    continue
+  fi
+  if [[ "$(target_ecosystem "$T")" == "external" ]]; then
+    log "跳过 ${T}：external target 需要人工安装通道（不走 apply）"
+    continue
+  fi
+  # 只看该 target 的最后一条裁决：旧版本的 apply 行可能还留在文件里，
+  # 不能因为它在就重新派发（例如 1.81.0 已 done，旧的 1.80.0 apply 不能触发降级）。
+  LATEST="$(apply_line "$T")"
+  if [[ -z "$LATEST" ]] || [[ "$LATEST" != *"| apply |"* ]]; then
+    log "跳过 ${T}：最新裁决不是 apply（可能已 done/ignore/watch）"
+    continue
+  fi
+  V="$(apply_version "$T")"
+  if [[ -n "$V" ]] && already_applied "$T" "$V"; then
+    log "跳过 ${T}@${V}：已有 status=ok/merged 的实施记录"
+    continue
+  fi
+  TARGETS+=("$T")
+done
+if [[ ${#TARGETS[@]} -eq 0 ]]; then
+  log "没有需要实施的 apply 条目"
+  exit 0
+fi
+# 按 lockfile 分组：凡是改 client/package-lock.json 的 target 合成一个批次，
+# 否则多个分支重写同一 lockfile 必然冲突。生态由 targets.json 决定，
+# 不在这里硬编码包名——新增 target 只需在 targets.json 里登记。
+
+# 固定三类 apply 会话：前端（npm/registry）、后端（Go）、运行时（external）。
+# 每个类别只复用同一个 agent/pane，避免每次 target 都新建一个会话。
+STAMP_SAFE="$(date +%Y%m%d-%H%M%S)"
+APPLIED="$WATCH_DIR/reports/$TODAY-applied-$STAMP_SAFE.md"
+declare -A CATEGORY_TARGETS
+CATEGORY_ORDER=(frontend backend runtime)
+for T in "${TARGETS[@]}"; do
+  case "$(target_ecosystem "$T")" in
+    npm|registry) category=frontend ;;
+    go)           category=backend ;;
+    external)     category=runtime ;;
+    *)            category=runtime ;;
+  esac
+  if [[ -n "${CATEGORY_TARGETS[$category]:-}" ]]; then
+    CATEGORY_TARGETS[$category]="${CATEGORY_TARGETS[$category]},$T"
+  else
+    CATEGORY_TARGETS[$category]="$T"
+  fi
+done
+
+# 批次定义：category|targets
+BATCHES=()
+for category in "${CATEGORY_ORDER[@]}"; do
+  [[ -n "${CATEGORY_TARGETS[$category]:-}" ]] && BATCHES+=("$category|${CATEGORY_TARGETS[$category]}")
+done
+
+# 把批次写成机器可读文件，agent 与 merge.sh 都读这一份。
+# dry-run 只打印计划，不落盘。
+BATCH_JSON="$WATCH_DIR/reports/batches-$STAMP_SAFE.json"
+if [[ $DRY_RUN -eq 0 ]]; then
+  {
+    printf '['
+    first=1
+    for B in "${BATCHES[@]}"; do
+      name="${B%%|*}"
+      targets_csv="${B#*|}"
+      [[ $first -eq 0 ]] && printf ','
+      first=0
+      printf '{"batch":"%s","branch":"upstream-watch/%s-%s","targets":[%s]}' \
+        "$name" "$name" "$STAMP_SAFE" \
+        "$(printf '%s' "$targets_csv" | awk -F, '{for(i=1;i<=NF;i++){printf "%s\"%s\"", (i>1?",":""), $i}}')"
+    done
+    printf ']\n'
+  } > "$BATCH_JSON"
+fi
+
+log "=== upstream apply ${TODAY}：${#TARGETS[@]} 个 target / ${#BATCHES[@]} 个批次（dry-run=${DRY_RUN}） ==="
+for B in "${BATCHES[@]}"; do log "  批次 ${B%%|*} ← ${B#*|}"; done
+log "批次清单：$BATCH_JSON"
+
+if [[ $DRY_RUN -eq 1 ]]; then
+  for B in "${BATCHES[@]}"; do
+    printf '  · 批次 %s ← %s，分支 upstream-watch/%s-%s\n' "${B%%|*}" "${B#*|}" "${B%%|*}" "$STAMP_SAFE"
+  done
+  exit 0
+fi
+
+sandbox_fail() {
+  log "ERROR: $*"
+  bash "$WATCH_DIR/bin/notify.sh" "上游实施被沙箱阻断 ${TODAY}" \
+    --body "$*" --sound request || true
+  exit 1
+}
+
+[[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
+for _p in local net git-local git-net; do
+  [[ -r "$WATCH_DIR/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+done
+[[ -x "$SANDBOX_PREFIX" ]] || sandbox_fail 'sandbox-prefix.sh 不可执行'
+jq -e --arg p "$SANDBOX_PREFIX" '.env.CLAUDE_CODE_SHELL_PREFIX == $p' "$SETTINGS" >/dev/null 2>&1 \
+  || sandbox_fail "apply-settings.json 缺少 CLAUDE_CODE_SHELL_PREFIX"
+"$SANDBOX_PREFIX" /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-prefix preflight 失败'
+mkdir -p "$WATCH_DIR/cache/go-build" "$WATCH_DIR/cache/go-mod" "$WATCH_DIR/cache/go-path" "$WATCH_DIR/cache/npm"
+
+WORKSPACE_LABEL="$(jq -r '.workspace' "$STATE")"
+APPLY_TAB="$(jq -r '.applyTabLabel' "$STATE")"
+CONCURRENCY="$(jq -r '.maxParallel // 4' "$STATE")"
+
+WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
+  '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"
+[[ -n "$WS_ID" ]] || { log "ERROR: 找不到 workspace"; exit 1; }
+
+TAB_ID="$(herdr tab list --workspace "$WS_ID" | jq -r --arg label "$APPLY_TAB" \
+  '.result.tabs[] | select(.label==$label) | .tab_id' | head -1)"
+if [[ -z "$TAB_ID" ]]; then
+  if [[ $DRY_RUN -eq 1 ]]; then
+    log "DRY: 会创建 tab $APPLY_TAB"
+    TAB_ID="DRY"
+  else
+    TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" --label "$APPLY_TAB" --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --no-focus)"
+    TAB_ID="$(printf '%s' "$TAB_JSON" | jq -r '.result.tab.tab_id')"
+  fi
+fi
+log "tab=$TAB_ID"
+
+BASE_PANE="$(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
+  '.result.panes[] | select(.tab_id==$tab) | .pane_id' | head -1)"
+[[ -n "$BASE_PANE" ]] || { log "ERROR: apply tab 里没有 pane"; exit 1; }
+log "base pane=$BASE_PANE"
+
+PIDS=()
+for idx in "${!BATCHES[@]}"; do
+  BATCH="${BATCHES[$idx]}"
+  BATCH_NAME="${BATCH%%|*}"
+  BATCH_TARGETS="${BATCH#*|}"
+  SAFE="$BATCH_NAME"
+  AGENT="apply-$SANDBOX_VERSION-$BATCH_NAME"
+  WT="$WATCH_DIR/worktrees/$BATCH_NAME-$STAMP_SAFE"
+  BRANCH="upstream-watch/$BATCH_NAME-$STAMP_SAFE"
+
+  (
+    set -e
+    if ! herdr agent get "$AGENT" >/dev/null 2>&1; then
+      STARTED=0
+      for attempt in 1 2 3; do
+        # 只启动带 CLAUDE_CODE_SHELL_PREFIX 的新 pane；不要复用旧的无 env pane。
+        SPLIT_JSON="$(herdr pane split "$BASE_PANE" --direction down --cwd "$ROOT" \
+          --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --no-focus 2>/dev/null || true)"
+        NEW_PANE="$(printf '%s' "$SPLIT_JSON" | jq -r '.result.pane.pane_id // empty' 2>/dev/null || true)"
+        if [[ -n "$NEW_PANE" ]]; then
+          if herdr agent start "$AGENT" --kind claude --pane "$NEW_PANE" --timeout 300000 -- \
+            --permission-mode dontAsk \
+            --settings "$SETTINGS" \
+            --strict-mcp-config --mcp-config "$WATCH_DIR/apply-mcp.json" \
+            --max-turns 150 --max-budget-usd 6 >>"$LOG" 2>&1; then
+            STARTED=1
+            break
+          fi
+        fi
+        sleep 5
+      done
+      if [[ $STARTED -eq 0 ]]; then
+        log "ERROR: 无法启动 ${AGENT}，跳过该批次"
+        exit 1
+      fi
+    fi
+
+    PROMPT="请读取并执行 $WATCH_DIR/apply-prompt.md。本轮参数：
+- 日期：$TODAY
+- 批次：$BATCH_NAME
+- target：$BATCH_TARGETS
+- worktree：$WT
+- 分支：$BRANCH
+- 报告：$WATCH_DIR/reports/$TODAY-applied-$SAFE-$STAMP_SAFE.md
+- 记录：$WATCH_DIR/reports/apply-$SAFE-$STAMP_SAFE.json
+- 批次清单：$BATCH_JSON
+- 裁决：$WATCH_DIR/decisions.md（只看这些 target 的 apply 行）
+- 先读完整 apply-prompt.md，再执行；只在 worktree 改代码，不碰主工作区/main，不改 .github/data/.env。
+"
+
+    if herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 7200000 >>"$LOG" 2>&1; then
+      log "批次 $BATCH_NAME 完成"
+    else
+      log "批次 $BATCH_NAME 结束但状态非 done"
+    fi
+  ) &
+  PIDS+=($!)
+
+  while [[ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$CONCURRENCY" ]]; do
+    wait -n || true
+  done
+done
+
+[[ $DRY_RUN -eq 1 ]] && exit 0
+
+for pid in "${PIDS[@]}"; do wait "$pid" || log "WARN: 实施任务失败 pid=$pid"; done
+
+# 合并执行记录
+{
+  echo "# 升级执行记录 $TODAY"
+  echo
+  echo "**本轮**：${#TARGETS[@]} 个 target 并行实施。"
+  for B in "${BATCHES[@]}"; do
+    SAFE="$(printf '%s' "${B%%|*}" | tr '/:@.' '----')"
+    f="$WATCH_DIR/reports/$TODAY-applied-$SAFE-$STAMP_SAFE.md"
+    echo
+    if [[ -f "$f" ]]; then cat "$f"; else echo "## ${B%%|*}"; echo; echo "_未产出记录。_"; fi
+  done
+} > "$APPLIED"
+
+# 记录真实状态：任一批次没有 status=ok 的独立记录，就写 partial，而不是永远 ok。
+APPLY_STATUS="ok"
+for B in "${BATCHES[@]}"; do
+  SAFE="$(printf '%s' "${B%%|*}" | tr '/:@.' '----')"
+  REC="$WATCH_DIR/reports/apply-$SAFE-$STAMP_SAFE.json"
+  [[ -f "$REC" ]] || REC="$WATCH_DIR/reports/apply-$SAFE.json"
+  if [[ ! -f "$REC" ]] || [[ "$(jq -r '.status // ""' "$REC" 2>/dev/null)" != "ok" ]]; then
+    APPLY_STATUS="partial"
+    log "WARN: 批次 $SAFE 未产出 status=ok 的独立记录"
+  fi
+done
+
+# 并发流程可能同时写 state.json；失败不应让调用方误判“实施失败”并重派。
+if jq --arg ts "$STAMP" --arg tab "$TAB_ID" --arg report "$TODAY-applied-$STAMP_SAFE.md" --arg status "$APPLY_STATUS" \
+  '.lastApplyRun = {startedAt: $ts, status: $status, tab: $tab, report: $report}' \
+  "$STATE" > "$STATE.tmp" 2>>"$LOG" && mv "$STATE.tmp" "$STATE" 2>>"$LOG"; then
+  :
+else
+  log "WARN: state.json 写入失败（并发写入）"
+  rm -f "$STATE.tmp"
+fi
+
+BRANCHES="$(git -C "$ROOT" branch --list 'upstream-watch/*' --format='%(refname:short)' | tr '\n' ' ')"
+bash "$WATCH_DIR/bin/notify.sh" "上游升级已完成 $TODAY" \
+  --body "分支：${BRANCHES:-无}" --sound request || true
+
+log "=== done ==="

@@ -1,0 +1,408 @@
+#!/bin/bash
+# 合并阶段：把本轮 apply 产生的 upstream-watch/<target> 分支合并到 main。
+# 在专用 merge worktree 里合并与验证，完全不碰主工作区；全部通过才推 main。
+#
+# 设计原则：
+#   - 只合并本轮新产出、JSON 记录 status=ok、且尚未合并的分支。
+#   - 一次合并一个分支；冲突或验证失败立即中止，不推送。
+#   - 全部分支合并完只推一次 main，减少触发 Docker 发布的次数。
+set -euo pipefail
+
+ROOT="/Users/miaopasi/La-pluma"
+WATCH_DIR="$ROOT/.agents/upstream-watch"
+STATE="$WATCH_DIR/state.json"
+LOG_DIR="$WATCH_DIR/logs"
+MERGE_WT="$WATCH_DIR/merge-worktree"
+LOCK="$WATCH_DIR/.merge.lock"
+TODAY="$(date +%Y-%m-%d)"
+STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
+LOG="$LOG_DIR/merge-$TODAY.log"
+
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+DRY_RUN=0
+NO_PUSH=0
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+[[ "${1:-}" == "--no-push" ]] && NO_PUSH=1
+log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
+
+# shellcheck source=bin/lib/common.sh
+source "$WATCH_DIR/bin/lib/common.sh"
+
+mkdir -p "$LOG_DIR"
+
+if [[ "$(jq -r '.enabled // false' "$STATE")" != "true" && $DRY_RUN -eq 0 ]]; then
+  log "已停用，退出"
+  exit 0
+fi
+
+if [[ "$(jq -r '.autoMergeToMain // false' "$STATE")" != "true" && $DRY_RUN -eq 0 && $NO_PUSH -eq 0 ]]; then
+  log "autoMergeToMain=false，跳过合并（dry-run 仍可查看候选）"
+  exit 0
+fi
+
+if [[ $DRY_RUN -eq 0 ]]; then
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    log "已有合并任务在运行，退出"
+    exit 0
+  fi
+  trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+fi
+
+# 收集候选：status=ok 且未 merged。
+# 多个分支改同一文件（如 client/package-lock.json）会互相冲突，
+# 因此按 impact 分组：同一文件组内只取一个分支，全部失败时记录并跳过。
+# 只接受本仓库的 upstream-watch/<name> 分支；带冒号、..、+ 等一律拒绝。
+valid_branch() {
+  [[ "$1" =~ ^upstream-watch/[A-Za-z0-9._-]+$ ]] || return 1
+  [[ "$1" != *".."* ]] || return 1
+  return 0
+}
+
+# 优先读本轮独立记录 apply-<batch>-<stamp>.json；旧批次回退到 apply-<batch>.json。
+record_for_branch() {
+  local b="$1" safe batch
+  safe="${b#upstream-watch/}"
+  if [[ -f "$WATCH_DIR/reports/apply-$safe.json" ]]; then
+    printf '%s\n' "$WATCH_DIR/reports/apply-$safe.json"
+    return 0
+  fi
+  batch="$safe"
+  if [[ "$safe" =~ ^(.+)-[0-9]{8}-[0-9]{6}$ ]]; then
+    batch="${BASH_REMATCH[1]}"
+  fi
+  printf '%s\n' "$WATCH_DIR/reports/apply-$batch.json"
+}
+
+CANDIDATE_FILES="$(mktemp)"
+for f in "$WATCH_DIR"/reports/apply-*.json; do
+  [[ -f "$f" ]] || continue
+  [[ "$(jq -r '.status // ""' "$f" 2>/dev/null)" == "ok" ]] || continue
+  b="$(jq -r '.branch // ""' "$f" 2>/dev/null)"
+  if [[ -n "$b" ]] && valid_branch "$b"; then
+    echo "$b" >> "$CANDIDATE_FILES"
+  else
+    log "WARN: $f 的 branch 非法或为空，已忽略"
+  fi
+done
+mapfile -t CANDIDATES < <(sort -u "$CANDIDATE_FILES")
+rm -f "$CANDIDATE_FILES"
+
+if [[ ${#CANDIDATES[@]} -eq 0 ]]; then
+  log "没有待合并的 status=ok 分支"
+  exit 0
+fi
+
+log "=== 合并阶段 ${TODAY}：候选 ${#CANDIDATES[@]} 个分支（dry-run=${DRY_RUN}） ==="
+
+if [[ $DRY_RUN -eq 1 ]]; then
+  for b in "${CANDIDATES[@]}"; do printf '  $ merge %s -> main\n' "$b"; done
+  exit 0
+fi
+
+cd "$ROOT"
+
+# 先同步远端分支引用（GitHub 偶发 503，重试 3 次）
+fetch_origin() {
+  local i
+  for i in 1 2 3; do
+    if git -C "$ROOT" fetch origin --prune >>"$LOG" 2>&1; then
+      return 0
+    fi
+    log "git fetch 失败（第 ${i} 次），10 秒后重试"
+    sleep 10
+  done
+  return 1
+}
+fetch_origin || { log "ERROR: git fetch 连续失败，本轮放弃"; exit 1; }
+
+if ! git worktree list --porcelain | grep -qx "worktree $MERGE_WT"; then
+  git worktree add --detach "$MERGE_WT" origin/main >>"$LOG" 2>&1 \
+    || { log "ERROR: 创建 merge worktree 失败"; exit 1; }
+else
+  git -C "$MERGE_WT" fetch origin main >>"$LOG" 2>&1 || { log "ERROR: merge worktree fetch 失败"; exit 1; }
+  git -C "$MERGE_WT" reset --hard origin/main >>"$LOG" 2>&1
+fi
+
+# 逐个合并；冲突立即中止
+MERGED=()
+CONFLICTED=()
+HELD=()
+for b in "${CANDIDATES[@]}"; do
+  if ! git rev-parse --verify --quiet "refs/remotes/origin/$b" >/dev/null; then
+    log "跳过 ${b}：远端分支不存在（可能已被合并或删除）"
+    continue
+  fi
+
+  # 优先读本轮独立记录 apply-<batch>-<stamp>.json；旧批次回退到 apply-<batch>.json。
+  # 没有记录、记录与分支不匹配、或 targets 不可信时拒绝合并（fail closed）。
+  f="$(record_for_branch "$b")"
+  if [[ ! -f "$f" ]]; then
+    log "跳过 ${b}：缺少 apply 记录（拒绝无记录合并）"
+    continue
+  fi
+  if [[ "$(jq -r '.branch // ""' "$f" 2>/dev/null)" != "$b" ]]; then
+    log "跳过 ${b}：$(basename "$f") 的 branch 不匹配"
+    continue
+  fi
+  if ! jq -e --slurpfile t "$WATCH_DIR/targets.json" \
+    '(.targets | type == "array" and length > 0) and all(.targets[]; $t[0][.] != null)' \
+    "$f" >/dev/null 2>&1; then
+    log "跳过 ${b}：$(basename "$f") 的 targets 无效"
+    continue
+  fi
+  record_commit="$(jq -r '.commit // ""' "$f" 2>/dev/null)"
+  if [[ -n "$record_commit" ]] && ! git -C "$ROOT" merge-base --is-ancestor "$record_commit" "origin/$b" 2>/dev/null; then
+    log "跳过 ${b}：记录的 commit 不在分支上"
+    continue
+  fi
+
+  # 分支已完全合入 main 时跳过，避免产生空 merge 提交
+  if git merge-base --is-ancestor "origin/$b" origin/main; then
+    log "跳过 ${b}：已合入 main"
+    if [[ -f "$f" ]]; then
+      jq --arg ts "$STAMP" '.status="merged" | .mergedAt=$ts' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    fi
+    continue
+  fi
+  # 人工裁决优先：ignore/manual/superseded/done 的分支不合并；
+  # UI 风险 target 还需要同版本的 visual-ok。
+  skip_decision=""
+  held_visual=""
+  while IFS= read -r vt; do
+    [[ -n "$vt" ]] || continue
+    vv="$(jq -r --arg t "$vt" '(.versions // {})[$t] // (.version // "")' "$f" 2>/dev/null)"
+    act="$(decision_action "$vt" "$vv")"
+    case "$act" in
+      ignore|manual|superseded|done|watch) skip_decision="${vt}(${act})" ;;
+      visual-ok) ;;
+      *)
+        if is_visual_target "$vt" && ! visual_ok "$vt" "$vv"; then
+          held_visual="$held_visual ${vt}(${vv})"
+        fi
+        ;;
+    esac
+  done < <(jq -r '.targets[]?' "$f")
+  if [[ -n "$skip_decision" ]]; then
+    log "跳过 ${b}：裁决为 ${skip_decision}"
+    continue
+  fi
+  if [[ -n "$held_visual" ]]; then
+    HELD+=("$b:$held_visual")
+    log "跳过 ${b}：等待视觉确认${held_visual}（decide.sh <target> <version> visual-ok \"已检查\"）"
+    continue
+  fi
+
+  if git -C "$MERGE_WT" merge --no-ff --no-edit "origin/$b" >>"$LOG" 2>&1; then
+    MERGED+=("$b")
+    log "合并 $b ✅"
+  else
+    # 冲突：放弃这个分支，继续合并其余分支（下一轮由实施阶段重建合并分支）
+    git -C "$MERGE_WT" merge --abort >>"$LOG" 2>&1 || true
+    CONFLICTED+=("$b")
+    log "WARN: 合并 $b 冲突，跳过（不阻断其它分支）"
+    jq --arg ts "$STAMP" '.status="conflict" | .conflictAt=$ts' "$f" > "$f.tmp" 2>/dev/null \
+      && mv "$f.tmp" "$f" 2>/dev/null || true
+  fi
+done
+
+if [[ ${#MERGED[@]} -eq 0 ]]; then
+  log "没有成功合并的分支"
+  if [[ ${#CONFLICTED[@]} -gt 0 ]]; then
+    bash "$WATCH_DIR/bin/notify.sh" "上游合并不完整 ${TODAY}" \
+      --body "全部冲突：${CONFLICTED[*]}" --sound request || true
+  fi
+  if [[ ${#HELD[@]} -gt 0 ]]; then
+    bash "$WATCH_DIR/bin/notify.sh" "上游合并等待视觉确认 ${TODAY}" \
+      --body "未合并：${HELD[*]}" --sound request || true
+  fi
+  exit 0
+fi
+if [[ ${#HELD[@]} -gt 0 ]]; then
+  log "有 ${#HELD[@]} 个分支等待视觉确认：${HELD[*]}"
+fi
+if [[ ${#CONFLICTED[@]} -gt 0 ]]; then
+  log "有 ${#CONFLICTED[@]} 个分支冲突被跳过：${CONFLICTED[*]}"
+fi
+
+# 危险路径检查
+FILES="$(git -C "$MERGE_WT" diff --name-only origin/main...HEAD)"
+if printf '%s\n' "$FILES" | grep -qE '^\.github/|^data/|^go/build/|(^|/)\.env|^go/Dockerfile$|^docker-compose\.ya?ml$'; then
+  log "ERROR: 改动包含受保护路径，拒绝合并"
+  printf '%s\n' "$FILES" | grep -E '^\.github/|^data/|^go/build/|(^|/)\.env|^go/Dockerfile$|^docker-compose\.ya?ml$' | tee -a "$LOG"
+  bash "$WATCH_DIR/bin/notify.sh" "上游合并被拒绝 ${TODAY}" --body "改动包含受保护路径" --sound request || true
+  exit 1
+fi
+
+# 在 merge worktree 里跑完整验证。代码执行统一走 sandbox-run；
+# sandbox 不可用则整轮失败，绝不回退到宿主机直接跑 npm/go。
+log "开始验证合并结果"
+SANDBOX_RUN="$WATCH_DIR/bin/sandbox-run.sh"
+sandbox_fail() {
+  log "ERROR: $*"
+  bash "$WATCH_DIR/bin/notify.sh" "上游合并被沙箱阻断 ${TODAY}" \
+    --body "$*" --sound request || true
+  exit 1
+}
+[[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
+for _p in local net; do
+  [[ -r "$WATCH_DIR/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+done
+[[ -x "$SANDBOX_RUN" ]] || sandbox_fail 'sandbox-run.sh 不可执行'
+"$SANDBOX_RUN" merge local /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-run merge preflight 失败'
+
+git -C "$MERGE_WT" clean -ffdx >>"$LOG" 2>&1 || sandbox_fail 'merge worktree clean 失败'
+BEFORE_DIFF="$(git -C "$MERGE_WT" diff --binary 2>/dev/null)"
+
+FAILED=0
+run_check() {
+  local profile="$1" name="$2"; shift 2
+  if ( cd "$MERGE_WT" && "$SANDBOX_RUN" merge "$profile" "$@" ) >>"$LOG" 2>&1; then
+    log "  ✅ $name"
+  else
+    log "  ❌ $name"
+    FAILED=1
+  fi
+}
+
+run_check net   "go mod download" go -C go mod download
+run_check net   "npm ci"     npm ci --prefix client --cache "$MERGE_WT/.npm-cache" --ignore-scripts
+run_check local "go build"   go -C go build ./...
+run_check local "go test"    go -C go test ./...
+run_check local "go vet"     go -C go vet ./...
+run_check local "lint"       npm run lint --prefix client
+run_check local "type-check" npm run type-check --prefix client
+run_check local "test"       env NODE_OPTIONS=--no-experimental-webstorage npm run test --prefix client
+run_check local "build"      npm run build --prefix client
+
+AFTER_DIFF="$(git -C "$MERGE_WT" diff --binary 2>/dev/null)"
+if [[ "$AFTER_DIFF" != "$BEFORE_DIFF" ]]; then
+  log "ERROR: 验证过程修改了 merge worktree 的跟踪文件，拒绝推送"
+  FAILED=1
+fi
+
+# 依赖升级最容易在 Docker 阶段才暴露：本地用官方 registry，镜像用 npmmirror，
+# 小众包在镜像站可能缺失。这里用与 go/Dockerfile 相同的 registry 配置预演一次。
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  log "  · Docker 前端阶段预演（registry 与 Dockerfile 一致）"
+  if docker build -f go/Dockerfile --target frontend -t "la-pluma-preflight:$$" "$MERGE_WT" >>"$LOG" 2>&1; then
+    log "  ✅ docker frontend"
+    docker rmi "la-pluma-preflight:$$" >/dev/null 2>&1 || true
+  else
+    log "  ❌ docker frontend"
+    FAILED=1
+  fi
+else
+  log "  · 跳过 docker frontend：docker 不可用"
+fi
+
+if [[ $FAILED -ne 0 ]]; then
+  log "ERROR: 合并后验证失败，不推送 main"
+  bash "$WATCH_DIR/bin/notify.sh" "上游合并未推送 ${TODAY}" --body "验证失败，main 未变动" --sound request || true
+  exit 1
+fi
+
+if [[ $NO_PUSH -eq 1 ]]; then
+  log "no-push：合并与验证完成，未推送 main（彩排模式）；结果在 $MERGE_WT"
+  bash "$WATCH_DIR/bin/notify.sh" "上游合并彩排完成 ${TODAY}" --body "验证通过，未推送 main" --sound none || true
+  exit 0
+fi
+
+# 推送 main
+if ! git -C "$MERGE_WT" push origin HEAD:main >>"$LOG" 2>&1; then
+  log "ERROR: 推送 main 失败（可能远端已前进），本轮不重试"
+  bash "$WATCH_DIR/bin/notify.sh" "上游合并推送失败 ${TODAY}" --body "main 未变动，请下轮重试" --sound request || true
+  exit 1
+fi
+
+NEW_SHA="$(git -C "$MERGE_WT" rev-parse --short HEAD)"
+log "已推送 main @ $NEW_SHA"
+
+# 主工作区保持最新，否则下一轮巡检会读旧 go.mod/package-lock，产生假更新。
+git -C "$ROOT" fetch origin main >>"$LOG" 2>&1 || log "WARN: fetch origin main 失败"
+bash "$WATCH_DIR/bin/sync-local-main.sh" >>"$LOG" 2>&1 || log "WARN: 本地 main 同步失败"
+
+# 标记 JSON 与 decisions，防止下一轮重复合并。每轮记录独立，不覆盖历史。
+for b in "${MERGED[@]}"; do
+  f="$(record_for_branch "$b")"
+  [[ -f "$f" ]] && jq --arg ts "$STAMP" '.status="merged" | .mergedAt=$ts' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+done
+
+# 批次分支名带时间戳，记录文件是 apply-<batch>.json。只把「target + 版本都匹配」
+# 的 apply 行改成 done；同名但旧版本的行保留，避免把未实施的版本误标为完成。
+python3 - "$WATCH_DIR/decisions.md" "$WATCH_DIR/reports" "${MERGED[@]}" <<'PY'
+import json, os, re, sys
+
+path, report_dir, branches = sys.argv[1], sys.argv[2], sys.argv[3:]
+targets = {}
+for branch in branches:
+    safe = branch.split('/', 1)[1]
+    f = os.path.join(report_dir, f'apply-{safe}.json')
+    if not os.path.exists(f):
+        m = re.match(r'^(.*)-[0-9]{8}-[0-9]{6}$', safe)
+        batch = m.group(1) if m else safe
+        f = os.path.join(report_dir, f'apply-{batch}.json')
+    if not os.path.exists(f):
+        continue
+    try:
+        data = json.load(open(f, encoding='utf-8'))
+    except Exception:
+        continue
+    versions = data.get('versions') or {}
+    for t in data.get('targets') or []:
+        if not t:
+            continue
+        targets[t] = versions.get(t) or data.get('version') or ''
+
+if not targets:
+    sys.exit(0)
+
+lines = open(path, encoding='utf-8').read().splitlines()
+out = list(lines)
+done_index = {}
+for i, line in enumerate(lines):
+    if '| apply |' not in line:
+        continue
+    m = re.search(r'\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*apply\s*\|', line)
+    if not m:
+        continue
+    target, version = m.group(1).strip(), m.group(2).strip()
+    expected = targets.get(target)
+    if not expected or expected != version:
+        continue
+    out[i] = line.replace('| apply |', '| done |', 1)
+    done_index[target] = i
+
+# 同一 target 在 done 之前的旧 apply 行已经没有意义，标成 superseded，避免 pending 噪声。
+for i, line in enumerate(lines):
+    if '| apply |' not in line:
+        continue
+    m = re.search(r'\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*apply\s*\|', line)
+    if not m:
+        continue
+    target = m.group(1).strip()
+    if target in done_index and i < done_index[target]:
+        out[i] = line.replace('| apply |', '| superseded |', 1)
+
+open(path, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+PY
+
+# state.json 可能被并发的巡检/触发流程改写；写入失败不阻断本轮的
+# 已推送事实，只记录一次日志，避免 daily 把 merge 当失败再重试。
+if jq --arg ts "$STAMP" --arg b "${MERGED[*]}" --arg sha "$NEW_SHA" \
+  '.lastMergeRun = {at: $ts, status: "pushed", branches: $b, mainSha: $sha}' \
+  "$STATE" > "$STATE.tmp" 2>>"$LOG" && mv "$STATE.tmp" "$STATE" 2>>"$LOG"; then
+  :
+else
+  log "WARN: state.json 写入失败（并发写入），main 已推送 $NEW_SHA"
+  rm -f "$STATE.tmp"
+fi
+
+MERGE_BODY="${#MERGED[@]} 个分支已合并并推送：${MERGED[*]}"
+if [[ ${#HELD[@]} -gt 0 ]]; then
+  MERGE_BODY="${MERGE_BODY}；等待视觉确认：${HELD[*]}"
+fi
+bash "$WATCH_DIR/bin/notify.sh" "上游已合并到 main ${TODAY}" \
+  --body "$MERGE_BODY" --sound request || true
+
+log "=== done ==="

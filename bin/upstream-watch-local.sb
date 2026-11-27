@@ -1,0 +1,47 @@
+(version 1)
+(allow default)
+
+;; validation profile: no external network; localhost TCP/UDP only for httptest/net.ListenPacket
+(deny network*)
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
+
+(deny appleevent-send)
+(deny process-exec
+  (literal "/usr/bin/open")
+  (literal "/usr/bin/osascript")
+  (literal "/usr/bin/security")
+  (literal "/usr/bin/curl")
+  (literal "/usr/bin/ssh")
+  (literal "/usr/bin/scp")
+  (literal "/usr/bin/nc")
+  (literal "/usr/bin/git")
+  (literal "/opt/homebrew/bin/git")
+  (literal "/usr/local/bin/git"))
+
+(deny file-write*)
+(allow file-write*
+  (subpath (param "WT"))
+  (subpath (param "CACHE"))
+  (subpath "/private/tmp")
+  (literal "/dev/null")
+  (literal "/dev/stdout")
+  (literal "/dev/stderr")
+  (literal "/dev/tty")
+  (literal "/dev/console"))
+
+(deny file-read*
+  (subpath "/Users/miaopasi/La-pluma/data")
+  (subpath "/Users/miaopasi/.ssh")
+  (subpath "/Users/miaopasi/.aws")
+  (subpath "/Users/miaopasi/.gnupg")
+  (subpath "/Users/miaopasi/.claude")
+  (subpath "/Users/miaopasi/.config/gh")
+  (subpath "/Users/miaopasi/Library/Keychains")
+  (literal "/Users/miaopasi/.npmrc")
+  (literal "/Users/miaopasi/.netrc")
+  (literal "/Users/miaopasi/.git-credentials")
+  (literal "/Users/miaopasi/.docker/config.json")
+  (literal "/Users/miaopasi/.kube/config"))
+(deny file-read* (regex #"^/Users/miaopasi/La-pluma(/.*)?/\.env(\.[^/]*)?$"))
