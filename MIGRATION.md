@@ -20,7 +20,7 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
 
 - [x] Phase 0 — baseline snapshot: `/Users/miaopasi/Backups/upstream-watch-migration-2026-11-27`
 - [x] Phase 1 — standalone repo cloned from `dd79e394` (50 files, fsck clean)
-- [ ] Phase 2 — config layer + guard refactor
+- [x] Phase 2 — config layer + guard refactor
   - [x] 2a read-only operator layer: `context`/`common`, `status`, `pending`, `decide`, `clean-decisions`, `gc` are profile/runtime driven; staging runtime seeded and tested.
   - [x] 2b guard-core parameterized: project/runtime roots, searchRoots, sensitive/protected paths, branch prefix + base branch, npm/go workdirs & scripts, registry, web hosts, generated sandbox prefix all come from the profile.
   - [x] 2b containment: apply runs are bound to one worktree (`UW_APPLY_WORKTREE`, fail closed), pathspec magic/globs rejected, `.git`/`.claude` writes denied, relative git tokens resolved against the project root.
@@ -31,8 +31,15 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
   launchd plists from `sandbox/*.sb.tmpl` + profile; `uw render` / `uw launchd install|uninstall|print`;
   re-render is byte-identical, all four profiles compile, plists pass `plutil -lint`.
 - [x] Phase 4 — verify steps come from `verify.merge[]`; `facts.md` rendered per project and passed to agents; core prompts in `prompts/` with per-project appends loaded from the profile; legacy La Pluma copy preserved as `*.append.md`; md refs, settings and sandbox paths all point at `<runtime>/generated`.
-- [ ] Phase 5 — La Pluma staging shadow rehearsal
-- [ ] Phase 6 — launchd cutover and old herdr retirement
-- [ ] Phase 7 — rollback drill, 7-day acceptance, archive/removal
+- [x] Phase 5 — La Pluma staging shadow rehearsal (2026-11-27)
+  - staging single-group watch (`frontend-ui`) produced a real report and proposal; classify/pending flow worked.
+  - shadow clone `/tmp/upstream-watch-shadow/repo` + bare remote under the shadow runtime cache: recharts 3.11.1 → 3.11.2 applied, 9/9 checks, commit `6b73838`, merge commit `dae1d17`, 9/9 re-checks, pushed to the shadow remote. Live refs/state hashes unchanged.
+  - rehearsal fixed: herdr SessionStart hook vs sandbox, provider auth vs `--setting-sources`, invalid two-arg seatbelt `subpath`, empty `env` prefix, unbound `sync-local-main` ROOT, missing agent profile/worktree env, first-prompt readiness.
+- [x] Phase 6 — launchd cutover (2026-11-27 22:13 +0800)
+  - new namespace `com.mps233.upstream-watch.la-pluma.*` installed and loaded (5 jobs).
+  - legacy `com.mps233.lapluma.*` booted out and persistently disabled; plists retained for rollback.
+  - legacy watch agents closed; live profile uses `uw` / `uw-apply` prefixes.
+  - rollback: `UPSTREAM_WATCH_PROJECT=la-pluma bin/cutover.sh --rollback`.
+- [ ] Phase 7 — rollback drill, 7-day acceptance, archive/removal (acceptance 2026-11-28 → 2026-12-04; first daily 2026-11-28 09:07)
 
 The live system is still the in-project copy. Nothing in launchd or the live runtime has been changed.
