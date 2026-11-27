@@ -18,6 +18,7 @@ esac
 
 PLIST_DIR="$UW_GENERATED/launchd"
 LEGACY_DIR="$(uw_cfg '.launchd.legacyPlistDir // ""')"
+LEGACY_REMOVED="$(uw_cfg 'if .launchd.legacyRemoved == null then false else .launchd.legacyRemoved end')"
 mapfile -t LEGACY_LABELS < <(uw_cfg '.launchd.legacyLabels // [] | .[]')
 UID_NUM="$(id -u)"
 
@@ -45,20 +46,25 @@ check() {
       echo "FAIL  new  $(basename "$f" .plist) 无效"; ok=0
     fi
   done
-  for label in "${LEGACY_LABELS[@]}"; do
-    local f; f="$(legacy_plist "$label")"
-    if [[ -f "$f" ]]; then
-      echo "OK    legacy ${label}（可回滚）"
-    else
-      echo "WARN  legacy $label 缺失：$f"; ok=0
-    fi
-  done
+  if [[ "$LEGACY_REMOVED" == "true" ]]; then
+    echo "INFO  legacy scheduler already removed; automatic rollback unavailable"
+  else
+    for label in "${LEGACY_LABELS[@]}"; do
+      local f; f="$(legacy_plist "$label")"
+      if [[ -f "$f" ]]; then
+        echo "OK    legacy ${label}（可回滚）"
+      else
+        echo "WARN  legacy $label 缺失：$f"; ok=0
+      fi
+    done
+  fi
   (( ok )) || return 1
 }
 
 apply() {
   check >/dev/null || { echo "预检失败，未做任何变更"; check; exit 1; }
   "$TOOL_ROOT/bin/launchd.sh" install
+  [[ "$LEGACY_REMOVED" == "true" ]] && { echo "legacy scheduler already removed; nothing to boot out"; return 0; }
   for label in "${LEGACY_LABELS[@]}"; do
     launchctl bootout "gui/$UID_NUM/$label" 2>/dev/null || true
     # bootout only affects this session; disable persists across login/reboot.
@@ -68,6 +74,11 @@ apply() {
 }
 
 rollback() {
+  if [[ "$LEGACY_REMOVED" == "true" ]]; then
+    echo "ERROR: legacy scheduler was removed; automatic rollback is unavailable." >&2
+    echo "Old code remains in git commit dd79e394; staged plists are in $UW_RUNTIME_ROOT/legacy/launchd." >&2
+    exit 1
+  fi
   for f in "$PLIST_DIR"/*.plist; do
     [[ -f "$f" ]] || continue
     local label; label="$(/usr/libexec/PlistBuddy -c 'Print :Label' "$f" 2>/dev/null)"

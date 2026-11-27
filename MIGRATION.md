@@ -37,9 +37,10 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
   - rehearsal fixed: herdr SessionStart hook vs sandbox, provider auth vs `--setting-sources`, invalid two-arg seatbelt `subpath`, empty `env` prefix, unbound `sync-local-main` ROOT, missing agent profile/worktree env, first-prompt readiness.
 - [x] Phase 6 — launchd cutover (2026-11-27 22:13 +0800)
   - new namespace `com.mps233.upstream-watch.la-pluma.*` installed and loaded (5 jobs).
-  - legacy `com.mps233.lapluma.*` booted out and persistently disabled; plists retained for rollback.
+  - legacy `com.mps233.lapluma.*` booted out and persistently disabled, then **removed on 2026-11-27 at the user's request** together with `.agents/upstream-watch`.
+  - five legacy plists are archived under `<runtime>/legacy/launchd/`; old code remains in commit `dd79e394`.
+  - automatic rollback is no longer available (`cutover.sh --rollback` refuses).
   - legacy watch agents closed; live profile uses `uw` / `uw-apply` prefixes.
-  - rollback: `UPSTREAM_WATCH_PROJECT=la-pluma bin/cutover.sh --rollback`.
 - [ ] Phase 7 — rollback drill, 7-day acceptance, archive/removal (acceptance 2026-11-28 → 2026-12-04; first daily 2026-11-28 09:07)
   - [x] hardcode cleanup: git remote/base/branchPrefix come from the profile in every shell script; PATH uses `$HOME`; guard test env comes from `packageManagers.npm.testEnv`; sandbox sensitive paths render from the profile; renderer validates labels/scripts/I/O paths; core prompts, notifications, facts and tests are project-neutral (self-contained fixture).
 
