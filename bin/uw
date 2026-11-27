@@ -16,6 +16,8 @@ usage() {
   config show       打印当前 profile 与解析后的路径
   config paths      只打印解析后的路径
   render            生成 sandbox profiles / settings / launchd plists
+  dashboard         启动本地面板（127.0.0.1:8787）
+  web list|add|check 管理网页监控源
   launchd install|uninstall|print   管理 launchd 任务
   status / pending  只读状态与待办
   doctor            检查 profile、项目、工具链与沙箱前置条件
@@ -100,6 +102,12 @@ case "$CMD" in
     ;;
   render)
     exec "$TOOL_ROOT/bin/render-runtime.sh"
+    ;;
+  dashboard)
+    exec python3 "$TOOL_ROOT/bin/dashboard.py" "${ARGS[@]:1}"
+    ;;
+  web)
+    exec python3 "$TOOL_ROOT/bin/web-watch.py" "${ARGS[@]:1}"
     ;;
   launchd)
     exec "$TOOL_ROOT/bin/launchd.sh" "${ARGS[1]:-print}"

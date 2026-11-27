@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upstream Watch</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark"></span>
+    <div>
+      <h1>Upstream Watch</h1>
+      <p id="profileLine" class="muted">加载中…</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="statePill" class="pill">—</span>
+    <button id="runWatch" class="btn btn-quiet" type="button">立即巡检</button>
+    <button id="refreshBtn" class="btn btn-quiet" type="button">刷新</button>
+  </div>
+</header>
+
+<nav class="tabs" aria-label="视图">
+  <button class="tab active" data-tab="overview">总览</button>
+  <button class="tab" data-tab="targets">Targets</button>
+  <button class="tab" data-tab="web">网页源</button>
+  <button class="tab" data-tab="runs">运行</button>
+  <button class="tab" data-tab="reports">报告</button>
+</nav>
+
+<main>
+  <section id="tab-overview" class="panel active">
+    <div class="cards">
+      <article class="card"><h2>最近巡检</h2><p id="lastRun" class="big">—</p><p id="lastRunMeta" class="muted"></p></article>
+      <article class="card"><h2>待办</h2><p id="pendingLine" class="big">—</p><p class="muted">review / apply / merge</p></article>
+      <article class="card"><h2>最近实施</h2><p id="lastApply" class="big">—</p><p id="lastApplyMeta" class="muted"></p></article>
+      <article class="card"><h2>最近合并</h2><p id="lastMerge" class="big">—</p><p id="lastMergeMeta" class="muted"></p></article>
+    </div>
+    <div class="split">
+      <section class="card">
+        <div class="card-head"><h2>调度任务</h2><span id="launchdHint" class="muted"></span></div>
+        <table class="table">
+          <thead><tr><th>任务</th><th>状态</th><th>PID</th><th>退出码</th></tr></thead>
+          <tbody id="launchdRows"></tbody>
+        </table>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>网页源</h2><button class="btn btn-quiet" data-goto="web" type="button">管理</button></div>
+        <ul id="webOverview" class="list"></ul>
+      </section>
+    </div>
+  </section>
+
+  <section id="tab-targets" class="panel">
+    <div class="card">
+      <div class="card-head">
+        <h2>监控的 Targets</h2>
+        <input id="targetFilter" class="input" type="search" placeholder="筛选 target / 分组 / 生态">
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Target</th><th>分组</th><th>生态</th><th>已安装</th><th>最新</th><th>裁决</th></tr></thead>
+          <tbody id="targetRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-web" class="panel">
+    <div class="split">
+      <section class="card">
+        <div class="card-head"><h2>添加网站</h2></div>
+        <form id="webForm" class="form">
+          <label>名称<input class="input" name="name" required maxlength="80" placeholder="例如 PRTS 公告"></label>
+          <label>URL<input class="input" name="url" required type="url" placeholder="https://example.com/news"></label>
+          <label>选择器（可选）<input class="input" name="selector" maxlength="200" placeholder=".post-title 或 #main 或 article"></label>
+          <div class="form-row">
+            <label>检查方式
+              <select class="input" name="mode">
+                <option value="change">内容变化</option>
+                <option value="keyword">关键词出现/消失</option>
+              </select>
+            </label>
+            <label>关键词<input class="input" name="keyword" maxlength="120" placeholder="仅关键词模式需要"></label>
+          </div>
+          <label>检查间隔（分钟）<input class="input" name="intervalMinutes" type="number" min="5" max="10080" value="60"></label>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">添加并检查</button>
+            <span id="webFormMsg" class="muted"></span>
+          </div>
+        </form>
+        <p class="muted small">选择器只支持 tag、.class、#id 及其组合；不支持空格后代、属性和伪类。只抓取 http(s) 公网地址，单次最大 2MB。</p>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>网页源</h2><span id="webCount" class="muted"></span></div>
+        <div id="webList" class="web-list"></div>
+      </section>
+    </div>
+  </section>
+
+  <section id="tab-runs" class="panel">
+    <div class="cards">
+      <article class="card"><h2>Last run</h2><pre id="runJson" class="code"></pre></article>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>实施记录</h2></div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>时间</th><th>批次</th><th>Targets</th><th>分支</th><th>状态</th><th>Commit</th></tr></thead>
+          <tbody id="recordRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-reports" class="panel">
+    <div class="split reports-split">
+      <section class="card">
+        <div class="card-head"><h2>报告</h2><span id="reportsCount" class="muted"></span></div>
+        <ul id="reportList" class="list report-list"></ul>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2 id="reportTitle">预览</h2></div>
+        <pre id="reportBody" class="code report-body">选择左侧报告查看。</pre>
+      </section>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -81,6 +81,9 @@ git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || true
 bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
 python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >>"$LOG" 2>&1 || true
 
+# 网页源监控（modules.web.enabled 控制；没有源时是空操作）。
+step 网页 "$UW_TOOL_ROOT/bin/web-watch.sh"
+
 # 空间回收与状态告警：两者都幂等/去重，失败不影响主流水线。
 bash "$UW_TOOL_ROOT/bin/gc.sh" --apply --days 1 >>"$LOG" 2>&1 \
   || echo "[$(date +%H:%M:%S)] gc 失败（继续）" | tee -a "$LOG"
