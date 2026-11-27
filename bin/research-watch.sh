@@ -47,7 +47,7 @@ log "=== research watch ${TODAY}（focus=${FOCUS}，dry-run=${DRY_RUN}） ==="
 WORKSPACE_LABEL="La-pluma"
 TAB_LABEL="Tech Research"
 AGENT="research-scout"
-SETTINGS="$WATCH_DIR/research-settings.json"
+SETTINGS="$UW_GENERATED/settings/research-settings.json"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
   '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"

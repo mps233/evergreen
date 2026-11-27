@@ -17,9 +17,9 @@ TODAY="$(date +%Y-%m-%d)"
 STAMP="$(date +%Y-%m-%dT%H:%M:%S%z)"
 LOG="$LOG_DIR/apply-$TODAY.log"
 DECISIONS="${UPSTREAM_DECISIONS_FILE:-$WATCH_DIR/decisions.md}"
-SANDBOX_PREFIX="$UW_TOOL_ROOT/bin/sandbox-prefix.sh"
+SANDBOX_PREFIX="$UW_GENERATED/sandbox/sandbox-prefix.sh"
 SANDBOX_VERSION="sbx4"
-SETTINGS="$WATCH_DIR/apply-settings.json"
+SETTINGS="$UW_GENERATED/settings/apply-settings.json"
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -179,7 +179,7 @@ sandbox_fail() {
 
 [[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
 for _p in local net git-local git-net; do
-  [[ -r "$UW_TOOL_ROOT/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+  [[ -r "$UW_GENERATED/sandbox/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
 done
 [[ -x "$SANDBOX_PREFIX" ]] || sandbox_fail 'sandbox-prefix.sh 不可执行'
 jq -e --arg p "$SANDBOX_PREFIX" '.env.CLAUDE_CODE_SHELL_PREFIX == $p' "$SETTINGS" >/dev/null 2>&1 \
@@ -236,7 +236,7 @@ for idx in "${!BATCHES[@]}"; do
           if herdr agent start "$AGENT" --kind claude --pane "$NEW_PANE" --timeout 300000 -- \
             --permission-mode dontAsk \
             --settings "$SETTINGS" \
-            --strict-mcp-config --mcp-config "$WATCH_DIR/apply-mcp.json" \
+            --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
             --max-turns 150 --max-budget-usd 6 >>"$LOG" 2>&1; then
             STARTED=1
             break
@@ -259,6 +259,7 @@ for idx in "${!BATCHES[@]}"; do
 - 报告：$WATCH_DIR/reports/$TODAY-applied-$SAFE-$STAMP_SAFE.md
 - 记录：$WATCH_DIR/reports/apply-$SAFE-$STAMP_SAFE.json
 - 批次清单：$BATCH_JSON
+- facts：$UW_GENERATED/facts.md
 - 裁决：$WATCH_DIR/decisions.md（只看这些 target 的 apply 行）
 - 先读完整 apply-prompt.md，再执行；只在 worktree 改代码，不碰主工作区/main，不改 .github/data/.env。
 "

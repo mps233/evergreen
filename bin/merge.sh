@@ -239,7 +239,7 @@ fi
 # 在 merge worktree 里跑完整验证。代码执行统一走 sandbox-run；
 # sandbox 不可用则整轮失败，绝不回退到宿主机直接跑 npm/go。
 log "开始验证合并结果"
-SANDBOX_RUN="$UW_TOOL_ROOT/bin/sandbox-run.sh"
+SANDBOX_RUN="$UW_GENERATED/sandbox/sandbox-run.sh"
 sandbox_fail() {
   log "ERROR: $*"
   bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并被沙箱阻断 ${TODAY}" \
@@ -248,7 +248,7 @@ sandbox_fail() {
 }
 [[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
 for _p in local net; do
-  [[ -r "$UW_TOOL_ROOT/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+  [[ -r "$UW_GENERATED/sandbox/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
 done
 [[ -x "$SANDBOX_RUN" ]] || sandbox_fail 'sandbox-run.sh 不可执行'
 "$SANDBOX_RUN" merge local /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-run merge preflight 失败'
@@ -257,26 +257,27 @@ git -C "$MERGE_WT" clean -ffdx >>"$LOG" 2>&1 || sandbox_fail 'merge worktree cle
 BEFORE_DIFF="$(git -C "$MERGE_WT" diff --binary 2>/dev/null)"
 
 FAILED=0
-run_check() {
-  local profile="$1" name="$2"; shift 2
-  if ( cd "$MERGE_WT" && "$SANDBOX_RUN" merge "$profile" "$@" ) >>"$LOG" 2>&1; then
-    log "  ✅ $name"
-  else
-    log "  ❌ $name"
-    FAILED=1
-  fi
+# Verification steps come from the active profile's verify.merge[] array.
+# Each entry: {name, profile, cmd[], env?}. @WT@ / {worktree} expand to the worktree.
+run_verify_steps() {
+  local stage="$1" wt="$2" count i name profile
+  count="$(uw_cfg '.verify.merge | length')"
+  for ((i = 0; i < count; i++)); do
+    name="$(uw_cfg ".verify.merge[$i].name")"
+    profile="$(uw_cfg ".verify.merge[$i].profile")"
+    local -a cmd=()
+    mapfile -t cmd < <(uw_cfg ".verify.merge[$i].cmd[]" | sed "s|@WT@|$wt|g; s|{worktree}|$wt|g")
+    local -a envs=()
+    mapfile -t envs < <(uw_cfg ".verify.merge[$i].env // {} | to_entries[] | .key + \"=\" + .value" 2>/dev/null)
+    if ( cd "$wt" && "$SANDBOX_RUN" "$stage" "$profile" env "${envs[@]:-}" "${cmd[@]}" ) >>"$LOG" 2>&1; then
+      log "  ✅ $name"
+    else
+      log "  ❌ $name"
+      FAILED=1
+    fi
+  done
 }
-
-run_check net   "go mod download" go -C go mod download
-run_check net   "npm ci"     npm ci --prefix client --cache "$MERGE_WT/.npm-cache" --ignore-scripts
-run_check local "go build"   go -C go build ./...
-run_check local "go test"    go -C go test ./...
-run_check local "go vet"     go -C go vet ./...
-run_check local "lint"       npm run lint --prefix client
-run_check local "type-check" npm run type-check --prefix client
-run_check local "test"       env NODE_OPTIONS=--no-experimental-webstorage npm run test --prefix client
-run_check local "build"      npm run build --prefix client
-
+run_verify_steps merge "$MERGE_WT"
 AFTER_DIFF="$(git -C "$MERGE_WT" diff --binary 2>/dev/null)"
 if [[ "$AFTER_DIFF" != "$BEFORE_DIFF" ]]; then
   log "ERROR: 验证过程修改了 merge worktree 的跟踪文件，拒绝推送"

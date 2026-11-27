@@ -96,6 +96,15 @@ render_settings() {
   mv "$wout.tmp" "$wout"; chmod 600 "$wout"
   echo "rendered settings/claude-settings.json"
 
+  for pair in "activity-guard.cjs:activity-settings.json" "research-guard.cjs:research-settings.json"; do
+    local guard="${pair%%:*}" name="${pair##*:}"
+    jq -n --arg g "$guard" --arg root "$TOOL_ROOT" --arg project "$UW_SLUG" \
+      '{env:{UW_PROJECT:$project},hooks:{PreToolUse:[{matcher:"*",hooks:[{type:"command",command:("/bin/sh " + $root + "/hooks/run-guard.sh " + $g),timeout:15}]}]}}' \
+      > "$SETTINGS_DIR/$name.tmp"
+    mv "$SETTINGS_DIR/$name.tmp" "$SETTINGS_DIR/$name"; chmod 600 "$SETTINGS_DIR/$name"
+    echo "rendered settings/$name"
+  done
+
   local mout="$SETTINGS_DIR/apply-mcp.json"
   printf '{\n  "mcpServers": {}\n}\n' > "$mout"; chmod 600 "$mout"
   echo "rendered settings/apply-mcp.json"
@@ -128,6 +137,39 @@ render_plists() {
 }
 
 render_plists
+
+render_facts() {
+  local out="$GEN/facts.md"
+  {
+    echo "# Project facts: $UW_SLUG"
+    echo
+    echo "- projectRoot: \`$UW_PROJECT_ROOT\`"
+    echo "- runtimeRoot: \`$UW_RUNTIME_ROOT\`"
+    echo "- baseBranch: \`$(uw_cfg .git.baseBranch)\`  branchPrefix: \`$(uw_cfg .git.branchPrefix)\`"
+    echo "- searchRoots: $(uw_cfg '.policy.searchRoots | join(", ")')"
+    for pm in npm go; do
+      local wd; wd="$(uw_cfg ".packageManagers.$pm.workdir // empty")"
+      [[ -n "$wd" ]] || continue
+      echo "- $pm workdir: \`$wd\`"
+      echo "  - installArgs: \`$(uw_cfg ".packageManagers.$pm.installArgs // [] | join(\" \")")\`"
+      echo "  - scripts: \`$(uw_cfg ".packageManagers.$pm.scripts // [] | join(\", \")")\`"
+    done
+    echo
+    echo "## verify steps"
+    echo
+    echo '| name | profile | cmd |'
+    echo '| --- | --- | --- |'
+    local n i
+    n="$(uw_cfg '.verify.merge | length')"
+    for ((i = 0; i < n; i++)); do
+      echo "| $(uw_cfg ".verify.merge[$i].name") | $(uw_cfg ".verify.merge[$i].profile") | \`$(uw_cfg ".verify.merge[$i].cmd | join(\" \")")\` |"
+    done
+  } > "$out.tmp"
+  mv "$out.tmp" "$out"; chmod 600 "$out"
+  echo "rendered facts.md"
+}
+
+render_facts
 
 jq -n --arg slug "$UW_SLUG" \
       --arg profile "$UW_PROFILE_JSON" \

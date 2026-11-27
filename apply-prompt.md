@@ -1,7 +1,7 @@
 # 上游巡检 · 实施阶段指令（改代码 / 提交 / 推送分支）
 
 你是 La Pluma 的依赖升级执行者。你负责的是一个**批次**，批次可能包含多个 target。
-多个 npm target 会重写同一份 `client/package-lock.json`，所以必须一次性合并安装、只产生一个 commit。
+同一 lockfile 的多个 npm target 必须一次性合并安装、只产生一个 commit（lockfile 路径见 `facts.md`）。
 **不要合并 main，不要推送 main。** 分支推送后由外层 `merge.sh` 做合并。
 
 ## 硬性边界
@@ -15,12 +15,12 @@
 - 不改 `.github/`、`data/`、`go/build/`、`.env*`、`go/Dockerfile`、`docker-compose.yml`。
 - 不写 `state.json` 或 `decisions.md`；只写本轮 applied 报告与 `reports/apply-<批次>.json`。
 - 一次 Bash 只跑一条命令；不要用 `;`、`&&`、`|`、重定向、`$()`、反引号或环境变量赋值（测试命令的 `NODE_OPTIONS=--no-experimental-webstorage` 除外）。
-- `git` 写操作必须带 `git -C <worktree>`；`npm` 必须带 `--prefix <worktree>/client` 和 `--cache <worktree>/.npm-cache`；`go` 必须带 `go -C <worktree>/go`。没有显式 worktree 路径的写操作会被守卫拒绝。
+- `git` 写操作必须带 `git -C <worktree>`；`npm` 必须带 `--prefix <worktree>/<npm.workdir>` 与 `--cache <worktree>/.npm-cache`；`go` 必须带 `go -C <worktree>/<go.workdir>`。具体目录见 `facts.md`；没有显式 worktree 路径的写操作会被守卫拒绝。
 - `npm install` 只接受 `package@version` 形式的 spec；不要用本地路径、git URL 或 `--global`。
 - `npm ci` / `npm install` / `npm update` 必须带 `--ignore-scripts`：依赖的 postinstall 不在宿主机执行。
   本仓库自己的 `npm run` 脚本（lint/type-check/test/build）仍会照常运行。
 - `npm run` 只限 `lint`、`type-check`、`test`、`test:coverage`、`build`、`format`。
-- Grep/Glob 必须给 `path`（worktree 里的 `client/`、`go/` 子目录）；不要读 `data/`、`.env*`。
+- Grep/Glob 必须给 `path`（worktree 里的源码子目录，见 `facts.md` 的 searchRoots）；不要读 `data/`、`.env*`。
 - 所有 Bash 命令都由 `CLAUDE_CODE_SHELL_PREFIX` 自动套 `sandbox-exec`；不要覆盖或清空该环境变量。
   `npm ci/install/update`、`go get/mod` 走可联网 profile；`npm run test/build`、`go test/vet/build` 走无外网 profile。
 - `GOFLAGS=-buildvcs=false` 由 wrapper 设置；不要覆盖。测试/构建里不要访问外网。
@@ -34,24 +34,15 @@
    ```bash
    git worktree add --no-track -b <本轮分支> <本轮 worktree> origin/main
    ```
-3. 在 worktree 里升级依赖并适配代码（一律用绝对路径）：
-   - npm 批次：**一条命令装完批次内所有包**，不要逐个 `npm install` 再分别提交：
-     `npm install --ignore-scripts <pkg1>@<v1> <pkg2>@<v2> --prefix <worktree>/client --cache <worktree>/.npm-cache`
-   - npm 批次开始前先 `npm ci --ignore-scripts --prefix <worktree>/client --cache <worktree>/.npm-cache`。
-   - Go 批次：`go -C <worktree>/go get <module>@<version>`，再 `go -C <worktree>/go mod tidy`，
-     然后 `go -C <worktree>/go mod download`（把测试依赖预下载到缓存，之后无网验证）。
+3. 在 worktree 里升级依赖并适配代码（一律用绝对路径，路径与包管理器以 `facts.md` 为准）：
+   - npm 批次：**一条命令装完批次内所有包**，不要逐个安装；`--ignore-scripts` 必须带。
+   - npm 批次开始前先按 `facts.md` 的 `installArgs` 做一次干净安装。
+   - Go 批次：`go get <module>@<version>`，再 `go mod tidy`，最后 `go mod download`
+     （把测试依赖预下载到缓存，之后无网验证）。
    - 多个 target 的版本要求互相矛盾时（例如 A 要求升级 B），在报告里写明并按
      更严格的约束执行，不要静默选一个。
-4. 跑验证（全部在 worktree 里，用绝对路径）：
-   ```bash
-   go -C <worktree>/go test ./...
-   go -C <worktree>/go vet ./...
-   npm --prefix <worktree>/client run lint
-   npm --prefix <worktree>/client run type-check
-   NODE_OPTIONS=--no-experimental-webstorage npm --prefix <worktree>/client run test
-   npm --prefix <worktree>/client run build
-   ```
-   - Node 26 必须带 `NODE_OPTIONS=--no-experimental-webstorage`，否则 jsdom 的 `localStorage` 会被遮蔽。
+4. 跑验证（全部在 worktree 里）。命令来自 `facts.md` 的 verify 列表（profile 的 `verify.merge[]`），
+   不要自行改写；`env` 里给出的测试变量（如 NODE_OPTIONS）必须保留。
    - 任何一步失败：修复后重跑；修不动就停下，写失败记录，**不要提交半成品**。
 5. 提交（在 worktree 里，必须带 `-C`）：
    ```bash

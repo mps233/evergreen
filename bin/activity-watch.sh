@@ -43,7 +43,7 @@ log "=== activity watch ${TODAY}（dry-run=${DRY_RUN}） ==="
 WORKSPACE_LABEL="La-pluma"
 TAB_LABEL="Arknights Activity"
 AGENT="activity-watch"
-SETTINGS="$WATCH_DIR/activity-settings.json"
+SETTINGS="$UW_GENERATED/settings/activity-settings.json"
 
 WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
   '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"

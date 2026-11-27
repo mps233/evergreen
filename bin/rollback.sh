@@ -23,7 +23,7 @@ WT="$WATCH_DIR/rollback-worktree"
 LOCK="$WATCH_DIR/.rollback.lock"
 TODAY="$(date +%Y-%m-%d)"
 LOG="$WATCH_DIR/logs/rollback-$TODAY.log"
-SANDBOX_RUN="$UW_TOOL_ROOT/bin/sandbox-run.sh"
+SANDBOX_RUN="$UW_GENERATED/sandbox/sandbox-run.sh"
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/Users/miaopasi/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -102,42 +102,27 @@ NEW_SHA="$(git -C "$WT" rev-parse --short HEAD)"
 log "已生成回滚提交 ${NEW_SHA}，开始验证"
 
 FAILED=0
-sandbox_fail() {
-  log "ERROR: $*"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚被沙箱阻断 ${TODAY}" \
-    --body "$*" --sound request || true
-  exit 1
+# Verification steps come from the active profile's verify.merge[] array.
+# Each entry: {name, profile, cmd[], env?}. @WT@ / {worktree} expand to the worktree.
+run_verify_steps() {
+  local stage="$1" wt="$2" count i name profile
+  count="$(uw_cfg '.verify.merge | length')"
+  for ((i = 0; i < count; i++)); do
+    name="$(uw_cfg ".verify.merge[$i].name")"
+    profile="$(uw_cfg ".verify.merge[$i].profile")"
+    local -a cmd=()
+    mapfile -t cmd < <(uw_cfg ".verify.merge[$i].cmd[]" | sed "s|@WT@|$wt|g; s|{worktree}|$wt|g")
+    local -a envs=()
+    mapfile -t envs < <(uw_cfg ".verify.merge[$i].env // {} | to_entries[] | .key + \"=\" + .value" 2>/dev/null)
+    if ( cd "$wt" && "$SANDBOX_RUN" "$stage" "$profile" env "${envs[@]:-}" "${cmd[@]}" ) >>"$LOG" 2>&1; then
+      log "  ✅ $name"
+    else
+      log "  ❌ $name"
+      FAILED=1
+    fi
+  done
 }
-[[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
-for _p in local net; do
-  [[ -r "$UW_TOOL_ROOT/bin/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
-done
-[[ -x "$SANDBOX_RUN" ]] || sandbox_fail 'sandbox-run.sh 不可执行'
-"$SANDBOX_RUN" rollback local /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-run rollback preflight 失败'
-
-git -C "$WT" clean -ffdx >>"$LOG" 2>&1 || sandbox_fail 'rollback worktree clean 失败'
-BEFORE_DIFF="$(git -C "$WT" diff --binary 2>/dev/null)"
-
-run_check() {
-  local profile="$1" name="$2"; shift 2
-  if ( cd "$WT" && "$SANDBOX_RUN" rollback "$profile" "$@" ) >>"$LOG" 2>&1; then
-    log "  ✅ $name"
-  else
-    log "  ❌ $name"
-    FAILED=1
-  fi
-}
-
-run_check net   "go mod download" go -C "$WT/go" mod download
-run_check net   "npm ci" npm ci --prefix "$WT/client" --cache "$WT/.npm-cache" --ignore-scripts
-run_check local "go build" go -C "$WT/go" build ./...
-run_check local "go test" go -C "$WT/go" test ./...
-run_check local "go vet" go -C "$WT/go" vet ./...
-run_check local "lint" npm --prefix "$WT/client" run lint
-run_check local "type-check" npm --prefix "$WT/client" run type-check
-run_check local "test" env NODE_OPTIONS=--no-experimental-webstorage npm --prefix "$WT/client" run test
-run_check local "build" npm --prefix "$WT/client" run build
-
+run_verify_steps rollback "$WT"
 AFTER_DIFF="$(git -C "$WT" diff --binary 2>/dev/null)"
 if [[ "$AFTER_DIFF" != "$BEFORE_DIFF" ]]; then
   log "ERROR: 回滚验证过程修改了跟踪文件，拒绝推送"
