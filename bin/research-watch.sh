@@ -97,6 +97,7 @@ if [[ -z "$AGENT_STATUS" ]]; then
   if ! herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
     --permission-mode dontAsk \
     --settings "$SETTINGS" \
+      --setting-sources project \
     --max-turns 60 --max-budget-usd 2 >>"$LOG" 2>&1; then
     log "ERROR: 启动 $AGENT 失败"
     exit 1

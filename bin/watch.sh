@@ -121,6 +121,7 @@ for GID in "${GROUP_IDS[@]}"; do
     herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
       --permission-mode dontAsk \
       --settings "$SETTINGS" \
+      --setting-sources project \
       --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1 \
       || { log "ERROR: 启动 $AGENT 失败"; continue; }
   fi

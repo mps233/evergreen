@@ -246,6 +246,7 @@ for idx in "${!BATCHES[@]}"; do
           if herdr agent start "$AGENT" --kind claude --pane "$NEW_PANE" --timeout 300000 -- \
             --permission-mode dontAsk \
             --settings "$SETTINGS" \
+      --setting-sources project \
             --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
             --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1; then
             STARTED=1
