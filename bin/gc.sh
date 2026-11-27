@@ -25,7 +25,7 @@ log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 DAYS=1
 LOG_DAYS=14
 APPLY=0
-if [[ "$(uw_cfg '.modules.gc.enabled // true')" != "true" ]]; then
+if [[ "$(uw_cfg 'if .modules.gc.enabled == null then true else .modules.gc.enabled end')" != "true" ]]; then
   log "profile 中 modules.gc.enabled=false，退出"
   exit 0
 fi

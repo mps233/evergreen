@@ -20,7 +20,9 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
 
 - [x] Phase 0 — baseline snapshot: `/Users/miaopasi/Backups/upstream-watch-migration-2026-11-27`
 - [x] Phase 1 — standalone repo cloned from `dd79e394` (50 files, fsck clean)
-- [ ] Phase 2 — config layer + guard refactor (scaffold: `bin/uw`, `bin/lib/context.sh`, `hooks/lib/project-config.cjs`, `schema/project.schema.json`, example + staging profile)
+- [ ] Phase 2 — config layer + guard refactor
+  - [x] 2a read-only operator layer: `context`/`common`, `status`, `pending`, `decide`, `clean-decisions`, `gc` are profile/runtime driven; staging runtime seeded and tested.
+  - [ ] 2b guard-core parameterization and all entry scripts
 - [ ] Phase 3 — renderer, generated sandbox profiles/settings/plists
 - [ ] Phase 4 — script/prompt port and full tests
 - [ ] Phase 5 — La Pluma staging shadow rehearsal
