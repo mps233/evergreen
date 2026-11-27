@@ -30,8 +30,8 @@
   (literal "/dev/tty")
   (literal "/dev/console"))
 (deny file-write*
-  (subpath (param "GIT_DIR") "/hooks")
-  (literal (param "GIT_DIR") "/config"))
+  (subpath "@@GIT_DIR@@/hooks")
+  (literal "@@GIT_DIR@@/config"))
 
 (deny file-read*
   (subpath "@@PROJECT@@/data")

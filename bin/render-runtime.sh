@@ -28,6 +28,7 @@ render_sb() {
       -e "s|@@PROJECT_ESC@@|$PROJECT_ESC|g" \
       -e "s|@@HOME@@|$HOME_DIR|g" \
       -e "s|@@RUNTIME@@|$UW_RUNTIME_ROOT|g" \
+      -e "s|@@GIT_DIR@@|$UW_PROJECT_ROOT/.git|g" \
       "$src" > "$out.tmp"
   mv "$out.tmp" "$out"
   chmod 600 "$out"
