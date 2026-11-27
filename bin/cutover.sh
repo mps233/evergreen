@@ -48,7 +48,7 @@ check() {
   for label in "${LEGACY_LABELS[@]}"; do
     local f; f="$(legacy_plist "$label")"
     if [[ -f "$f" ]]; then
-      echo "OK    legacy $label（可回滚）"
+      echo "OK    legacy ${label}（可回滚）"
     else
       echo "WARN  legacy $label 缺失：$f"; ok=0
     fi
@@ -77,7 +77,7 @@ rollback() {
     local f; f="$(legacy_plist "$label")"
     [[ -f "$f" ]] || { echo "WARN 缺少 legacy plist：$f"; continue; }
     launchctl bootstrap "gui/$UID_NUM" "$f" 2>/dev/null \
-      || echo "WARN 无法 bootstrap $label（可能仍加载）"
+      || echo "WARN 无法 bootstrap ${label}（可能仍加载）"
     echo "restored legacy $label"
   done
 }
