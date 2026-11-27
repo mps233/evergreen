@@ -261,6 +261,12 @@ for idx in "${!BATCHES[@]}"; do
       fi
     fi
 
+    # Wait for the TUI to become ready before submitting; a fresh pane can
+    # otherwise reject the first prompt (herdr agent_prompt_stalled).
+    if ! herdr agent wait "$AGENT" --until idle --timeout 90000 >/dev/null 2>&1; then
+      log "WARN: $AGENT 未在 90s 内进入 idle，仍尝试提交 prompt"
+    fi
+
     APPEND_PROMPT="$(uw_cfg '.modules.apply.appendPrompt // ""')"
 PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/apply.md。本轮参数：
 - 日期：$TODAY
