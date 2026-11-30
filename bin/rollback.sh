@@ -2,7 +2,7 @@
 # Roll back a commit on the base branch in a dedicated worktree, validate it, then optionally push.
 #
 # Usage:
-#   bash bin/rollback.sh <sha> --dry-run     # verify the commit can be reverted, no worktree
+#   bash bin/rollback.sh <sha> --dry-run     # print the planned revert, no worktree
 #   bash bin/rollback.sh <sha>               # revert + full validation, do not push
 #   bash bin/rollback.sh <sha> --push        # revert + validation + push baseBranch
 #   bash bin/rollback.sh <sha> --clean       # remove the rollback worktree after a no-push run
@@ -57,6 +57,12 @@ for arg in "$@"; do
 done
 
 mkdir -p "$WATCH_DIR/logs"
+
+if [[ "$(uw_cfg 'if .modules.rollback.enabled == null then true else .modules.rollback.enabled end')" != "true" ]]; then
+  log "profile 中 modules.rollback.enabled=false，退出"
+  exit 0
+fi
+
 git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || { log "ERROR: fetch origin main 失败"; exit 1; }
 SHA="$(git -C "$ROOT" rev-parse --verify "$SHA^{commit}")" || { log "ERROR: 找不到提交 $SHA"; exit 2; }
 SHORT="$(git -C "$ROOT" rev-parse --short "$SHA")"
@@ -107,6 +113,22 @@ NEW_SHA="$(git -C "$WT" rev-parse --short HEAD)"
 log "已生成回滚提交 ${NEW_SHA}，开始验证"
 
 FAILED=0
+sandbox_fail() {
+  log "ERROR: $*"
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚被沙箱阻断 ${TODAY}" \
+    --body "$*" --sound request || true
+  exit 1
+}
+[[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
+for _p in local net; do
+  [[ -r "$UW_GENERATED/sandbox/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+done
+[[ -x "$SANDBOX_RUN" ]] || sandbox_fail 'sandbox-run.sh 不可执行'
+"$SANDBOX_RUN" rollback local /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-run rollback preflight 失败'
+
+git -C "$WT" clean -ffdx >>"$LOG" 2>&1 || sandbox_fail 'rollback worktree clean 失败'
+BEFORE_DIFF="$(git -C "$WT" diff --binary 2>/dev/null)"
+
 # Verification steps come from the active profile's verify.merge[] array.
 # Each entry: {name, profile, cmd[], env?}. @WT@ / {worktree} expand to the worktree.
 run_verify_steps() {
@@ -143,7 +165,7 @@ if (( FAILED )); then
 fi
 
 if (( PUSH )); then
-  log "验证通过，推送 $BASE（会触发 Docker latest 发布）"
+  log "验证通过，推送 ${BASE}（会触发 Docker latest 发布）"
   if ! git -C "$WT" push "$REMOTE" "HEAD:$BASE" >>"$LOG" 2>&1; then
     log "ERROR: 推送 $BASE 失败"
     bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚推送失败 ${TODAY}" \
@@ -155,14 +177,14 @@ if (( PUSH )); then
   bash "$UW_TOOL_ROOT/bin/sync-local-main.sh" >>"$LOG" 2>&1 || true
   bash "$UW_TOOL_ROOT/bin/notify.sh" "上游已回滚 ${TODAY}" \
     --body "$SHORT → $NEW_SHA 已推送到 $BASE" --sound request || true
-  echo "已回滚 $SHORT → $NEW_SHA 并推送 $BASE。"
-  echo "如果不想再次升级该依赖：bash $WATCH_DIR/bin/decide.sh <target> <version> ignore"
+  echo "已回滚 $SHORT → $NEW_SHA 并推送 ${BASE}。"
+  echo "如果不想再次升级该依赖：bash $UW_TOOL_ROOT/bin/decide.sh <target> <version> ignore"
 else
   log "彩排通过：${SHORT} → ${NEW_SHA}（未推送）"
   bash "$UW_TOOL_ROOT/bin/notify.sh" "上游回滚彩排通过 ${TODAY}" \
     --body "$SHORT → $NEW_SHA 验证通过，未推送" --sound none || true
   echo "验证通过，未推送。结果在 $WT"
-  echo "确认后推送：bash $WATCH_DIR/bin/rollback.sh $SHORT --push"
+  echo "确认后推送：bash $UW_TOOL_ROOT/bin/rollback.sh $SHORT --push"
 fi
 
 if (( CLEAN )); then

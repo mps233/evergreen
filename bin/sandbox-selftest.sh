@@ -8,6 +8,7 @@ if [[ -z "${UW_GENERATED:-}" ]]; then
   uw_load_profile
 fi
 GEN="$UW_GENERATED"
+REMOTE="$(uw_git_remote)"; BASE="$(uw_git_base)"
 SBX="$GEN/sandbox/"
 TMPBASE=/private/tmp/uw-sbx-selftest
 rm -rf "$TMPBASE"; mkdir -p "$TMPBASE"
@@ -34,6 +35,23 @@ if "$SBX/sandbox-prefix.sh" "source /dev/null 2>/dev/null || true && eval 'git -
 
 # allowed: date
 if "$SBX/sandbox-prefix.sh" /bin/date >/dev/null 2>&1; then pass; else bad 'date blocked'; fi
+# git-net: push credential must be readable, other secrets still denied
+GH_HOSTS="$HOME/.config/gh/hosts.yml"
+if [[ -r "$GH_HOSTS" ]]; then
+  _sbx_cat() { /usr/bin/sandbox-exec -D WT="$UW_WORKTREES" -D CACHE="$UW_CACHE" -D TMPBASE="$TMPBASE" \
+      -D GIT_DIR="$UW_PROJECT_ROOT/.git" -f "$SBX/upstream-watch-git-net.sb" /bin/cat "$1"; }
+  _sbx_cat "$GH_HOSTS" >/dev/null 2>&1 && pass || bad 'gh hosts.yml unreadable in git-net'
+  # gh's credential helper needs config.yml + hosts.yml; other gh files stay denied.
+  _sbx_cat "$HOME/.config/gh/config.yml" >/dev/null 2>&1 && pass || bad 'gh config.yml unreadable in git-net'
+  [[ -f "$HOME/.config/gh/state.yml" ]] && { _sbx_cat "$HOME/.config/gh/state.yml" >/dev/null 2>&1 && bad 'gh state.yml readable' || pass; }
+  _sbx_cat "$HOME/.ssh/id_ed25519" >/dev/null 2>&1 && bad 'ssh key readable' || pass
+fi
+# git-net: an authenticated remote query must work inside the sandbox
+if "$SBX/sandbox-prefix.sh" "source /dev/null 2>/dev/null || true && eval 'git -C $UW_PROJECT_ROOT ls-remote $REMOTE $BASE' < /dev/null" >/dev/null 2>&1; then
+  pass
+else
+  bad 'git ls-remote blocked in git-net'
+fi
 
 rm -rf "$TMPBASE"
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

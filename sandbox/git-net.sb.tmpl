@@ -39,11 +39,17 @@
   (subpath "@@HOME@@/.gnupg")
   (subpath "@@HOME@@/.claude")
   (subpath "@@HOME@@/.config/gh")
-  (subpath "@@HOME@@/Library/Keychains")
   (literal "@@HOME@@/.npmrc")
   (literal "@@HOME@@/.netrc")
   (literal "@@HOME@@/.git-credentials")
   (literal "@@HOME@@/.docker/config.json")
   (literal "@@HOME@@/.kube/config"))
 (allow file-read* (subpath "@@HOME@@/.claude/hooks"))
+;; HTTPS push credential. The configured git helper is
+;; `gh auth git-credential`, so gh reads config.yml (UI settings, no tokens on
+;; this machine) and hosts.yml (the token). git-credential-osxkeychain reads the
+;; login keychain. Everything else under .config/gh stays denied.
+(allow file-read* (literal "@@HOME@@/.config/gh/config.yml"))
+(allow file-read* (literal "@@HOME@@/.config/gh/hosts.yml"))
+(allow file-read* (subpath "@@HOME@@/Library/Keychains"))
 @@SENSITIVE_RULES@@

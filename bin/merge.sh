@@ -3,8 +3,8 @@
 # 在专用 merge worktree 里合并与验证，完全不碰主工作区；全部通过才推 main。
 #
 # 设计原则：
-#   - 只合并本轮新产出、JSON 记录 status=ok、且尚未合并的分支。
-#   - 一次合并一个分支；冲突或验证失败立即中止，不推送。
+#   - 只合并 reports/apply-*.json 中 status=ok、记录自洽、尚未合并的分支（不限于“本轮”）。
+#   - 冲突分支跳过并标 conflict，继续合并其余；验证失败才整轮不推送。
 #   - 全部分支合并完只推一次 baseBranch，减少触发 Docker 发布的次数。
 set -euo pipefail
 
@@ -50,15 +50,19 @@ fi
 
 if [[ $DRY_RUN -eq 0 ]]; then
   if ! mkdir "$LOCK" 2>/dev/null; then
-    log "已有合并任务在运行，退出"
-    exit 0
+    LOCK_MTIME="$(stat -f %m "$LOCK" 2>/dev/null || echo 0)"
+    LOCK_AGE=$(( $(date +%s) - LOCK_MTIME ))
+    if (( LOCK_AGE > 10800 )); then
+      log "WARN: 清除超过 3 小时的合并锁"
+      rmdir "$LOCK" 2>/dev/null || true
+    fi
+    mkdir "$LOCK" 2>/dev/null || { log "已有合并任务在运行，退出"; exit 0; }
   fi
   trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 fi
 
 # 收集候选：status=ok 且未 merged。
-# 多个分支改同一文件（如 client/package-lock.json）会互相冲突，
-# 因此按 impact 分组：同一文件组内只取一个分支，全部失败时记录并跳过。
+# 同一 lockfile 的 target 已在 apply 阶段合成一个批次，这里只按 branch 去重；
 # 只接受本仓库的 branchPrefix 分支；带冒号、..、+ 等一律拒绝。
 valid_branch() {
   [[ "$1" == "$BRANCH_PREFIX"* ]] || return 1
@@ -81,6 +85,68 @@ record_for_branch() {
     batch="${BASH_REMATCH[1]}"
   fi
   printf '%s\n' "$WATCH_DIR/reports/apply-$batch.json"
+}
+
+# Mark only the exact target+version apply lines as done; older apply lines for
+# the same target become superseded. Called for both newly merged and branches
+# that were already on the base ref but never had decisions backfilled.
+mark_decisions_done() {
+python3 - "$WATCH_DIR/decisions.md" "$WATCH_DIR/reports" "$@" <<'PY'
+import json, os, re, sys
+
+path, report_dir, branches = sys.argv[1], sys.argv[2], sys.argv[3:]
+targets = {}
+for branch in branches:
+    safe = branch.split('/', 1)[1]
+    f = os.path.join(report_dir, f'apply-{safe}.json')
+    if not os.path.exists(f):
+        m = re.match(r'^(.*)-[0-9]{8}-[0-9]{6}$', safe)
+        batch = m.group(1) if m else safe
+        f = os.path.join(report_dir, f'apply-{batch}.json')
+    if not os.path.exists(f):
+        continue
+    try:
+        data = json.load(open(f, encoding='utf-8'))
+    except Exception:
+        continue
+    versions = data.get('versions') or {}
+    for t in data.get('targets') or []:
+        if not t:
+            continue
+        targets[t] = versions.get(t) or data.get('version') or ''
+
+if not targets:
+    sys.exit(0)
+
+lines = open(path, encoding='utf-8').read().splitlines()
+out = list(lines)
+done_index = {}
+for i, line in enumerate(lines):
+    if '| apply |' not in line:
+        continue
+    m = re.search(r'\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*apply\s*\|', line)
+    if not m:
+        continue
+    target, version = m.group(1).strip(), m.group(2).strip()
+    expected = targets.get(target)
+    if not expected or expected != version:
+        continue
+    out[i] = line.replace('| apply |', '| done |', 1)
+    done_index[target] = i
+
+# 同一 target 在 done 之前的旧 apply 行已经没有意义，标成 superseded，避免 pending 噪声。
+for i, line in enumerate(lines):
+    if '| apply |' not in line:
+        continue
+    m = re.search(r'\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*apply\s*\|', line)
+    if not m:
+        continue
+    target = m.group(1).strip()
+    if target in done_index and i < done_index[target]:
+        out[i] = line.replace('| apply |', '| superseded |', 1)
+
+open(path, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+PY
 }
 
 CANDIDATE_FILES="$(mktemp)"
@@ -139,8 +205,9 @@ else
   git -C "$MERGE_WT" reset --hard "$BASE_REF" >>"$LOG" 2>&1
 fi
 
-# 逐个合并；冲突立即中止
+# 逐个合并；冲突跳过该分支，继续合并其余
 MERGED=()
+ALREADY_MERGED=()
 CONFLICTED=()
 HELD=()
 for b in "${CANDIDATES[@]}"; do
@@ -172,12 +239,14 @@ for b in "${CANDIDATES[@]}"; do
     continue
   fi
 
-  # 分支已完全合入 main 时跳过，避免产生空 merge 提交
+  # 分支已完全合入 main 时跳过，避免产生空 merge 提交；但记录仍要回写
+  # decisions，否则 pending 会永远显示“陈旧：已实施，未回写 done”。
   if git merge-base --is-ancestor "$REMOTE/$b" "$BASE_REF"; then
     log "跳过 ${b}：已合入 $BASE"
     if [[ -f "$f" ]]; then
       jq --arg ts "$STAMP" '.status="merged" | .mergedAt=$ts' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
     fi
+    ALREADY_MERGED+=("$b")
     continue
   fi
   # 人工裁决优先：ignore/manual/superseded/done 的分支不合并；
@@ -223,6 +292,10 @@ done
 
 if [[ ${#MERGED[@]} -eq 0 ]]; then
   log "没有成功合并的分支"
+  if [[ ${#ALREADY_MERGED[@]} -gt 0 ]]; then
+    mark_decisions_done "${ALREADY_MERGED[@]}"
+    log "已回写 ${#ALREADY_MERGED[@]} 个已合入分支的 decisions"
+  fi
   if [[ ${#CONFLICTED[@]} -gt 0 ]]; then
     bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并不完整 ${TODAY}" \
       --body "全部冲突：${CONFLICTED[*]}" --sound request || true
@@ -330,7 +403,7 @@ if [[ $FAILED -ne 0 ]]; then
 fi
 
 if [[ $NO_PUSH -eq 1 ]]; then
-  log "no-push：合并与验证完成，未推送 $BASE（彩排模式）；结果在 $MERGE_WT"
+  log "no-push：合并与验证完成，未推送 ${BASE}（彩排模式）；结果在 $MERGE_WT"
   bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并彩排完成 ${TODAY}" --body "验证通过，未推送 $BASE" --sound none || true
   exit 0
 fi
@@ -359,64 +432,8 @@ for b in "${MERGED[@]}"; do
   [[ -f "$f" ]] && jq --arg ts "$STAMP" '.status="merged" | .mergedAt=$ts' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 done
 
-# 批次分支名带时间戳，记录文件是 apply-<batch>.json。只把「target + 版本都匹配」
-# 的 apply 行改成 done；同名但旧版本的行保留，避免把未实施的版本误标为完成。
-python3 - "$WATCH_DIR/decisions.md" "$WATCH_DIR/reports" "${MERGED[@]}" <<'PY'
-import json, os, re, sys
-
-path, report_dir, branches = sys.argv[1], sys.argv[2], sys.argv[3:]
-targets = {}
-for branch in branches:
-    safe = branch.split('/', 1)[1]
-    f = os.path.join(report_dir, f'apply-{safe}.json')
-    if not os.path.exists(f):
-        m = re.match(r'^(.*)-[0-9]{8}-[0-9]{6}$', safe)
-        batch = m.group(1) if m else safe
-        f = os.path.join(report_dir, f'apply-{batch}.json')
-    if not os.path.exists(f):
-        continue
-    try:
-        data = json.load(open(f, encoding='utf-8'))
-    except Exception:
-        continue
-    versions = data.get('versions') or {}
-    for t in data.get('targets') or []:
-        if not t:
-            continue
-        targets[t] = versions.get(t) or data.get('version') or ''
-
-if not targets:
-    sys.exit(0)
-
-lines = open(path, encoding='utf-8').read().splitlines()
-out = list(lines)
-done_index = {}
-for i, line in enumerate(lines):
-    if '| apply |' not in line:
-        continue
-    m = re.search(r'\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*apply\s*\|', line)
-    if not m:
-        continue
-    target, version = m.group(1).strip(), m.group(2).strip()
-    expected = targets.get(target)
-    if not expected or expected != version:
-        continue
-    out[i] = line.replace('| apply |', '| done |', 1)
-    done_index[target] = i
-
-# 同一 target 在 done 之前的旧 apply 行已经没有意义，标成 superseded，避免 pending 噪声。
-for i, line in enumerate(lines):
-    if '| apply |' not in line:
-        continue
-    m = re.search(r'\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*apply\s*\|', line)
-    if not m:
-        continue
-    target = m.group(1).strip()
-    if target in done_index and i < done_index[target]:
-        out[i] = line.replace('| apply |', '| superseded |', 1)
-
-open(path, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
-PY
+# 只把「target + 版本都匹配」的 apply 行改成 done；已合入的分支也要补账。
+mark_decisions_done "${MERGED[@]}" "${ALREADY_MERGED[@]}"
 
 # state.json 可能被并发的巡检/触发流程改写；写入失败不阻断本轮的
 # 已推送事实，只记录一次日志，避免 daily 把 merge 当失败再重试。

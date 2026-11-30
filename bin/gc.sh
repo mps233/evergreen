@@ -13,11 +13,11 @@
 
 set -uo pipefail
 
-NPM_WORKDIR="$(uw_cfg '.packageManagers.npm.workdir // "client"')"
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
+NPM_WORKDIR="$(uw_cfg '.packageManagers.npm.workdir // "client"')"
 
 LOG="$WATCH_DIR/logs/gc-$TODAY.log"
 REMOTE="$(uw_git_remote)"
@@ -27,6 +27,19 @@ BRANCH_PREFIX="$(uw_branch_prefix)"
 
 mkdir -p "$WATCH_DIR/logs"
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
+
+# merge.sh uses runtime/locks/.merge.lock; older runs left it at runtime/.merge.lock.
+MERGE_LOCK="$UW_LOCKS/.merge.lock"
+LEGACY_MERGE_LOCK="$WATCH_DIR/.merge.lock"
+APPLY_LOCK="$WATCH_DIR/.apply-trigger.lock"
+
+pipeline_lock() {
+  local p
+  for p in "$APPLY_LOCK" "$MERGE_LOCK" "$LEGACY_MERGE_LOCK"; do
+    [[ -d "$p" ]] && { printf '%s\n' "$p"; return 0; }
+  done
+  return 1
+}
 
 DAYS="$(uw_cfg '.modules.gc.days // 1' 2>/dev/null || echo 1)"
 LOG_DAYS=14
@@ -48,12 +61,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for lock in .apply-trigger.lock .merge.lock; do
-  if [[ -d "$WATCH_DIR/$lock" ]]; then
-    log "流水线锁 $lock 存在，跳过本轮 GC"
-    exit 0
-  fi
-done
+if active_lock="$(pipeline_lock)"; then
+  log "流水线锁 $(basename "$active_lock") 存在，跳过本轮 GC"
+  exit 0
+fi
 
 if ! mkdir "$WATCH_DIR/.gc.lock" 2>/dev/null; then
   log "已有 GC 在运行，退出"
@@ -76,11 +87,7 @@ while IFS= read -r path; do
     "$WATCH_DIR"/worktrees/*) ;;
     *) continue ;;
   esac
-  PIPELINE_ACTIVE=0
-  for lock in .apply-trigger.lock .merge.lock; do
-    [[ -d "$WATCH_DIR/$lock" ]] && PIPELINE_ACTIVE=1
-  done
-  if (( PIPELINE_ACTIVE )); then
+  if pipeline_lock >/dev/null; then
     log "流水线锁出现，停止本轮 GC"
     break
   fi
@@ -92,7 +99,7 @@ while IFS= read -r path; do
     continue
   fi
   if ! git -C "$path" merge-base --is-ancestor HEAD "$BASE_REF" 2>/dev/null; then
-    log "保留 $(basename "$path")（HEAD 不在 $BASE_REF，可能未合并）"
+    log "保留 $(basename "$path")（HEAD 不在 ${BASE_REF}，可能未合并）"
     KEPT=$((KEPT + 1))
     continue
   fi
@@ -126,7 +133,7 @@ fi
 
 # merge-worktree 的依赖缓存可以随时重建；无 merge 锁时删除。
 MERGE_CACHE_MB="$(du -sm "$WATCH_DIR/merge-worktree/$NPM_WORKDIR/node_modules" "$WATCH_DIR/merge-worktree/.npm-cache" 2>/dev/null | awk '{s+=$1} END{print s+0}')"
-if [[ -d "$WATCH_DIR/.merge.lock" ]]; then
+if [[ -d "$MERGE_LOCK" ]] || [[ -d "$LEGACY_MERGE_LOCK" ]]; then
   log "merge 正在运行，跳过 merge-worktree 缓存清理"
 elif (( APPLY )); then
   rm -rf "$WATCH_DIR/merge-worktree/$NPM_WORKDIR/node_modules" "$WATCH_DIR/merge-worktree/.npm-cache"

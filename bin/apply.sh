@@ -1,6 +1,7 @@
 #!/opt/homebrew/bin/bash
-# 上游巡检 · 实施阶段（并行）：对 decisions.md 里标记 apply 的每个 target
-# 开一个独立 worktree + agent，改完跑验证、提交、推送到 $BRANCH_PREFIX<target>。
+# 上游巡检 · 实施阶段（并行）：对 decisions.md 里标记 apply 的 target
+# 按 profile 的 ecosystem category 合成批次，每批一个 worktree + agent；
+# agent 在 worktree 内改代码、验证、提交，并推送到 $BRANCH_PREFIX<category>-<stamp>。
 set -euo pipefail
 
 TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -122,9 +123,9 @@ if [[ ${#TARGETS[@]} -eq 0 ]]; then
   log "没有需要实施的 apply 条目"
   exit 0
 fi
-# 按 lockfile 分组：凡是改 client/package-lock.json 的 target 合成一个批次，
-# 否则多个分支重写同一 lockfile 必然冲突。生态由 targets.json 决定，
-# 不在这里硬编码包名——新增 target 只需在 targets.json 里登记。
+# 按 profile 的 ecosystem category 分组：同一 lockfile / 同一生态的 target
+# 合成一个批次，避免多个分支重写同一 lockfile。类别由 profile.ecosystems 决定，
+# 不在这里硬编码包名——新增 target 只需在 profile 里登记。
 
 # 固定三类 apply 会话：前端（npm/registry）、后端（Go）、运行时（external）。
 # 每个类别只复用同一个 agent/pane，避免每次 target 都新建一个会话。
@@ -197,6 +198,18 @@ jq -e --arg p "$SANDBOX_PREFIX" '.env.CLAUDE_CODE_SHELL_PREFIX == $p' "$SETTINGS
   || sandbox_fail "apply-settings.json 缺少 CLAUDE_CODE_SHELL_PREFIX"
 "$SANDBOX_PREFIX" /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-prefix preflight 失败'
 mkdir -p "$WATCH_DIR/cache/go-build" "$WATCH_DIR/cache/go-mod" "$WATCH_DIR/cache/go-path" "$WATCH_DIR/cache/npm"
+SLOTS_DIR="$WATCH_DIR/apply-slots"
+mkdir -p "$SLOTS_DIR"
+chmod 700 "$SLOTS_DIR" 2>/dev/null || true
+
+# The agent creates the worktree itself; make sure the base ref it will pass to
+# `git worktree add` exists and is as fresh as we can get it.
+git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || log "WARN: fetch $BASE_REF 失败，沿用现有引用"
+git -C "$ROOT" rev-parse --verify --quiet "$BASE_REF^{commit}" >/dev/null \
+  || { log "ERROR: 找不到基线 $BASE_REF"; exit 1; }
+
+# The apply agent needs the watch report sections that justified these targets.
+LATEST_REPORT="$(ls -t "$WATCH_DIR"/reports/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md 2>/dev/null | head -1 || true)"
 
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 APPLY_TAB="$(uw_cfg .herdr.tabs.apply)"
@@ -236,15 +249,34 @@ for idx in "${!BATCHES[@]}"; do
   AGENT="$(uw_cfg .herdr.applyAgentPrefix)-$BATCH_NAME"
   WT="$WATCH_DIR/worktrees/$BATCH_NAME-$STAMP_SAFE"
   BRANCH="$BRANCH_PREFIX$BATCH_NAME-$STAMP_SAFE"
+  SLOT_FILE="$SLOTS_DIR/$BATCH_NAME.json"
 
   (
     set -e
+    case "$BATCH_NAME" in
+      *[!A-Za-z0-9._-]*) log "ERROR: 批次名含非法字符：$BATCH_NAME"; exit 1 ;;
+    esac
+    if herdr agent get "$AGENT" >/dev/null 2>&1; then
+      AGENT_STATUS="$(herdr agent get "$AGENT" 2>/dev/null | jq -r '.result.agent.agent_status // empty' || true)"
+      if [[ "$AGENT_STATUS" == "working" || "$AGENT_STATUS" == "blocked" ]]; then
+        log "WARN: ${AGENT} 状态 ${AGENT_STATUS}，跳过批次 ${BATCH_NAME}"
+        exit 1
+      fi
+    fi
+
+    jq -n --arg wt "$WT" --arg br "$BRANCH" --arg batch "$BATCH_NAME" --arg stamp "$STAMP_SAFE" \
+      '{worktree: $wt, branch: $br, batch: $batch, stamp: $stamp}' > "$SLOT_FILE.tmp"
+    chmod 600 "$SLOT_FILE.tmp"
+    mv "$SLOT_FILE.tmp" "$SLOT_FILE"
+
     if ! herdr agent get "$AGENT" >/dev/null 2>&1; then
       STARTED=0
       for attempt in 1 2 3; do
         # 只启动带 CLAUDE_CODE_SHELL_PREFIX 的新 pane；不要复用旧的无 env pane。
         SPLIT_JSON="$(herdr pane split "$BASE_PANE" --direction down --cwd "$ROOT" \
-          --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UW_APPLY_WORKTREE=$WT" --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --env "HERDR_ENV=0" --no-focus 2>/dev/null || true)"
+          --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UW_APPLY_WORKTREE=$WT" \
+          --env "UW_APPLY_SLOT=$BATCH_NAME" --env "UW_APPLY_BRANCH=$BRANCH" \
+          --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --env "HERDR_ENV=0" --no-focus 2>/dev/null || true)"
         NEW_PANE="$(printf '%s' "$SPLIT_JSON" | jq -r '.result.pane.pane_id // empty' 2>/dev/null || true)"
         if [[ -n "$NEW_PANE" ]]; then
           if herdr agent start "$AGENT" --kind claude --pane "$NEW_PANE" --timeout 300000 -- \
@@ -277,13 +309,15 @@ PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/apply.md。本轮参数：
 - target：$BATCH_TARGETS
 - worktree：$WT
 - 分支：$BRANCH
+- 基线：$BASE_REF
 - 报告：$WATCH_DIR/reports/$TODAY-applied-$SAFE-$STAMP_SAFE.md
 - 记录：$WATCH_DIR/reports/apply-$SAFE-$STAMP_SAFE.json
+- 巡检报告：${LATEST_REPORT:-无}
 - 批次清单：$BATCH_JSON
 - facts：$UW_GENERATED/facts.md
 ${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 裁决：$WATCH_DIR/decisions.md（只看这些 target 的 apply 行）
-- 先读完整 prompts/apply.md，再执行；只在 worktree 改代码，不碰主工作区/$BASE，不改 profile 的受保护路径。
+- 先读完整 prompts/apply.md，再执行；只在 worktree 改代码，不碰主工作区/${BASE}，不改 profile 的受保护路径。
 "
 
     if herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 7200000 >>"$LOG" 2>&1; then

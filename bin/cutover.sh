@@ -37,7 +37,7 @@ legacy_plist() {
 
 check() {
   local ok=1
-  [[ -d "$PLIST_DIR" ]] || { echo "缺少新 plist 目录：$PLIST_DIR（先运行 uw render）"; ok=0; }
+  [[ -d "$PLIST_DIR" ]] || { echo "缺少新 plist 目录：${PLIST_DIR}（先运行 uw render）"; ok=0; }
   for f in "$PLIST_DIR"/*.plist; do
     [[ -f "$f" ]] || continue
     if plutil -lint "$f" >/dev/null 2>&1; then

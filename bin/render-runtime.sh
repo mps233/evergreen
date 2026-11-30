@@ -104,7 +104,9 @@ render_settings() {
 render_settings
 
 render_plists() {
-  local job enabled
+  local job enabled expected
+  expected="$PLIST_DIR/labels.txt"
+  : > "$expected"
   for job in watch apply activity research status; do
     enabled="$(jq -r --arg j "$job" '.launchd.jobs[$j].enabled // false' "$UW_PROFILE_JSON")"
     [[ "$enabled" == "true" ]] || { echo "skip launchd/$job (disabled)"; continue; }
@@ -133,7 +135,21 @@ render_plists() {
       python3 "$TOOL_ROOT/bin/render-plist.py" "$UW_PROFILE_JSON" > "$out.tmp"
     mv "$out.tmp" "$out"; chmod 600 "$out"
     plutil -lint "$out" >/dev/null || { echo "render: invalid plist $out" >&2; exit 1; }
+    printf '%s\n' "$label" >> "$expected"
     echo "rendered launchd/$label.plist"
+  done
+  chmod 600 "$expected" 2>/dev/null || true
+  # generated/launchd is tool-owned: remove plists for jobs that are no longer
+  # enabled (or whose label changed) so `launchd install` cannot resurrect them.
+  local f label
+  for f in "$PLIST_DIR"/*.plist; do
+    [[ -f "$f" ]] || continue
+    label="$(/usr/libexec/PlistBuddy -c 'Print :Label' "$f" 2>/dev/null || true)"
+    [[ -n "$label" ]] || continue
+    if ! grep -qxF "$label" "$expected"; then
+      rm -f "$f"
+      echo "removed stale launchd/$label.plist"
+    fi
   done
 }
 
