@@ -67,6 +67,10 @@ class Fixture:
         (self.runtime / "state.json").write_text(json.dumps({
             "enabled": True, "autoApply": False, "autoMergeToMain": False,
             "targets": {"foo": {"installed": "1.0.0"}},
+            "lastRun": {"status": "ok", "startedAt": "2026-11-27T09:07:00+0800"},
+            "lastApplyRun": {"status": "ok", "startedAt": "2026-11-27T09:30:00+0800"},
+            "lastMergeRun": {"status": "pushed", "at": "2026-11-27T09:40:00+0800",
+                             "mainSha": "abc12345"},
         }), encoding="utf-8")
         (self.runtime / "decisions.md").write_text("", encoding="utf-8")
         self.env = {
@@ -148,6 +152,27 @@ class WebWatchTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("private", proc.stderr.lower())
 
+    def test_cgnat_range_blocked_without_override(self):
+        env = {**self.fx.env}
+        env.pop("UW_WEB_ALLOW_PRIVATE", None)
+        proc = subprocess.run(
+            [sys.executable, str(WEB), "add", "--json", "-"],
+            input=json.dumps({"name": "CGNAT", "url": "http://100.64.0.1/"}),
+            text=True, capture_output=True, env=env,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("private", proc.stderr.lower())
+
+    def test_check_lock_busy(self):
+        lock = self.fx.runtime / "locks" / ".web-watch.lock"
+        lock.mkdir()
+        try:
+            proc = self.fx.run(str(WEB), "check", "--force")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("running", proc.stderr.lower())
+        finally:
+            lock.rmdir()
+
 
 class DashboardTests(unittest.TestCase):
     @classmethod
@@ -211,6 +236,8 @@ class DashboardTests(unittest.TestCase):
         data = json.loads(body)
         self.assertEqual(data["profile"]["slug"], "web-test")
         self.assertEqual(data["counts"]["targets"], 1)
+        self.assertEqual(data["state"]["lastApply"]["status"], "ok")
+        self.assertEqual(data["state"]["lastMerge"]["mainSha"], "abc12345")
 
     def test_add_requires_csrf_and_works(self):
         payload = {"action": "add", "name": "Dash Page",
@@ -226,6 +253,17 @@ class DashboardTests(unittest.TestCase):
         status, data = self.post("/api/web", {"action": "check", "slug": "dash-page"})
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
+
+    def test_watch_lock_blocks_start(self):
+        lock = self.fx.runtime / "locks" / ".watch.lock"
+        lock.mkdir()
+        try:
+            status, data = self.post("/api/watch", {})
+            self.assertEqual(status, 200)
+            self.assertFalse(data["ok"])
+            self.assertIn("已有巡检", data["error"])
+        finally:
+            lock.rmdir()
 
 
 if __name__ == "__main__":

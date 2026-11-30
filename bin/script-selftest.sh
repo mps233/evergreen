@@ -1,0 +1,308 @@
+#!/opt/homebrew/bin/bash
+# Regression tests for the shell pipeline scripts that had no coverage:
+#   sync-local-main.sh  fast-forwards the checkout to the profile base ref
+#   gc.sh               respects locks/.merge.lock and cleans the npm workdir cache
+#   watch.sh            refuses to start when another watch holds the lock
+#   merge.sh            backfills decisions for branches already on the base ref
+#   render-runtime.sh   removes stale launchd plists and writes labels.txt
+#   launchd.sh          prunes loaded labels that are no longer rendered
+#   rollback.sh         reaches verification with BEFORE_DIFF defined
+#
+# Runs entirely in mktemp dirs with synthetic git remotes and profiles.
+# Never touches the live runtime, decisions.md or state.json.
+
+set -uo pipefail
+
+TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+TMP="$(mktemp -d -t uw-script-selftest)"
+trap 'rm -rf "$TMP"' EXIT
+TODAY="$(date +%F)"
+
+# Do not let a caller's UW_* environment redirect these tests at the live profile.
+unset UW_PROFILE_JSON UW_PROJECT_ROOT UW_RUNTIME_ROOT UW_REPORTS UW_STATE \
+  UW_DECISIONS UW_LOGS UW_PARTIALS UW_WORKTREES UW_MERGE_WT UW_ROLLBACK_WT \
+  UW_CACHE UW_GENERATED UW_LOCKS UW_SLUG UW_TARGETS UW_TOOL_ROOT \
+  UPSTREAM_WATCH_PROFILE UPSTREAM_WATCH_PROJECT \
+  UPSTREAM_DECISIONS_FILE UPSTREAM_REPORTS_DIR UPSTREAM_PROPOSAL_DIR
+
+PASS=0
+FAIL=0
+pass() { PASS=$((PASS + 1)); }
+bad()  { FAIL=$((FAIL + 1)); printf 'FAIL  %s\n' "$1"; }
+has()  { local label="$1" file="$2" needle="$3"; if grep -qF "$needle" "$file" 2>/dev/null; then pass; else bad "$label"; fi; }
+
+run_capture() {
+  local label="$1"; shift
+  if "$@" >"$TMP/$label.out" 2>&1; then
+    pass
+  else
+    bad "$label exited nonzero"
+  fi
+}
+
+make_repo() {
+  local root="$1"
+  mkdir -p "$root/remote.git" "$root/seed"
+  git init --bare --initial-branch=main "$root/remote.git" >/dev/null 2>&1
+  git -C "$root/seed" init --initial-branch=main >/dev/null 2>&1
+  git -C "$root/seed" config user.name Test
+  git -C "$root/seed" config user.email test@example.invalid
+  printf 'one\n' > "$root/seed/file.txt"
+  git -C "$root/seed" add file.txt >/dev/null 2>&1
+  git -C "$root/seed" commit -m one >/dev/null 2>&1
+  git -C "$root/seed" remote add origin "$root/remote.git"
+  git -C "$root/seed" push origin main >/dev/null 2>&1
+
+  git clone "$root/remote.git" "$root/project" >/dev/null 2>&1
+  git -C "$root/project" config user.name Test
+  git -C "$root/project" config user.email test@example.invalid
+
+  printf 'two\n' >> "$root/seed/file.txt"
+  git -C "$root/seed" add file.txt >/dev/null 2>&1
+  git -C "$root/seed" commit -m two >/dev/null 2>&1
+  git -C "$root/seed" push origin main >/dev/null 2>&1
+}
+
+write_profile() {
+  local path="$1" slug="$2" project="$3" runtime="$4"
+  jq -n --arg slug "$slug" --arg project "$project" --arg runtime "$runtime" '
+    {
+      version: 1,
+      slug: $slug,
+      projectRoot: $project,
+      runtimeRoot: $runtime,
+      git: {remote: "origin", baseBranch: "main", branchPrefix: "upstream-watch/"},
+      herdr: {workspace: "selftest", tabs: {}},
+      launchd: {labelPrefix: "com.example.upstream-watch.selftest", jobs: {}},
+      packageManagers: {npm: {workdir: "client"}, go: {workdir: "go"}},
+      ecosystems: {},
+      targets: {},
+      groups: {},
+      verify: {merge: []},
+      policy: {sensitivePaths: [], searchRoots: []},
+      modules: {},
+      notifications: {channels: ["none"]}
+    }' > "$path"
+}
+
+# --------------------------------------------------------- sync-local-main
+
+SYNC_ROOT="$TMP/sync"
+make_repo "$SYNC_ROOT"
+write_profile "$SYNC_ROOT/project.json" selftest-sync "$SYNC_ROOT/project" "$SYNC_ROOT/runtime"
+mkdir -p "$SYNC_ROOT/runtime/logs"
+git -C "$SYNC_ROOT/project" fetch origin main >/dev/null 2>&1
+
+run_capture sync env UPSTREAM_WATCH_PROFILE="$SYNC_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/sync-local-main.sh"
+
+SYNC_LOCAL="$(git -C "$SYNC_ROOT/project" rev-parse HEAD 2>/dev/null || true)"
+SYNC_REMOTE="$(git -C "$SYNC_ROOT/seed" rev-parse HEAD 2>/dev/null || true)"
+if [[ -n "$SYNC_LOCAL" && "$SYNC_LOCAL" == "$SYNC_REMOTE" ]]; then
+  pass
+else
+  bad 'sync-local-main did not fast-forward main'
+fi
+has 'sync-local-main log' "$SYNC_ROOT/runtime/logs/local-sync.log" '已同步'
+if grep -q 'unbound variable' "$TMP/sync.out" 2>/dev/null; then
+  bad 'sync-local-main hit an unbound variable'
+else
+  pass
+fi
+
+# ------------------------------------------------------------------- gc
+
+GC_ROOT="$TMP/gc"
+make_repo "$GC_ROOT"
+git -C "$GC_ROOT/project" fetch origin main >/dev/null 2>&1
+git -C "$GC_ROOT/project" merge --ff-only origin/main >/dev/null 2>&1
+write_profile "$GC_ROOT/project.json" selftest-gc "$GC_ROOT/project" "$GC_ROOT/runtime"
+mkdir -p "$GC_ROOT/runtime/logs" "$GC_ROOT/runtime/worktrees" "$GC_ROOT/runtime/partials" \
+  "$GC_ROOT/runtime/cache" "$GC_ROOT/runtime/merge-worktree/client/node_modules" \
+  "$GC_ROOT/runtime/merge-worktree/.npm-cache" "$GC_ROOT/runtime/locks/.merge.lock"
+printf 'x\n' > "$GC_ROOT/runtime/merge-worktree/client/node_modules/x"
+printf 'x\n' > "$GC_ROOT/runtime/merge-worktree/.npm-cache/x"
+
+run_capture gc-locked env UPSTREAM_WATCH_PROFILE="$GC_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/gc.sh" --apply --days 0
+if [[ -d "$GC_ROOT/runtime/merge-worktree/client/node_modules" ]]; then
+  pass
+else
+  bad 'gc ignored locks/.merge.lock'
+fi
+has 'gc lock log' "$GC_ROOT/runtime/logs/gc-$TODAY.log" '流水线锁'
+
+rmdir "$GC_ROOT/runtime/locks/.merge.lock"
+run_capture gc env UPSTREAM_WATCH_PROFILE="$GC_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/gc.sh" --apply --days 0
+if [[ ! -d "$GC_ROOT/runtime/merge-worktree/client/node_modules" ]]; then
+  pass
+else
+  bad 'gc did not remove the npm workdir cache'
+fi
+if [[ ! -d "$GC_ROOT/runtime/merge-worktree/.npm-cache" ]]; then
+  pass
+else
+  bad 'gc did not remove the worktree npm cache'
+fi
+if grep -q 'command not found' "$TMP/gc.out" 2>/dev/null; then
+  bad 'gc called uw_cfg before sourcing common.sh'
+else
+  pass
+fi
+
+# --------------------------------------------------------------- watch lock
+
+WATCH_ROOT="$TMP/watch"
+make_repo "$WATCH_ROOT"
+write_profile "$WATCH_ROOT/project.json" selftest-watch "$WATCH_ROOT/project" "$WATCH_ROOT/runtime"
+jq '.git.syncLocalMain = false
+    | .modules.watch = {enabled: true}
+    | .groups = {selftest: ["x"]}
+    | .targets = {x: {ecosystem: "npm", package: "x"}}
+    | .herdr.workspace = "selftest"' \
+  "$WATCH_ROOT/project.json" > "$WATCH_ROOT/project.json.tmp"
+mv "$WATCH_ROOT/project.json.tmp" "$WATCH_ROOT/project.json"
+mkdir -p "$WATCH_ROOT/runtime/logs"
+printf '{"enabled":true}\n' > "$WATCH_ROOT/runtime/state.json"
+
+run_capture watch-dry-run env UPSTREAM_WATCH_PROFILE="$WATCH_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/watch.sh" --dry-run --group selftest
+has 'watch dry-run state' "$TMP/watch-dry-run.out" 'state='
+has 'watch dry-run decisions' "$TMP/watch-dry-run.out" 'decisions='
+
+mkdir -p "$WATCH_ROOT/runtime/locks/.watch.lock"
+run_capture watch-lock env UPSTREAM_WATCH_PROFILE="$WATCH_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/watch.sh" --group selftest
+has 'watch lock log' "$TMP/watch-lock.out" '已有巡检在运行'
+if [[ -d "$WATCH_ROOT/runtime/locks/.watch.lock" ]]; then
+  pass
+else
+  bad 'watch.sh removed a lock it did not own'
+fi
+if grep -q '找不到 workspace' "$TMP/watch-lock.out" 2>/dev/null; then
+  bad 'watch.sh reached herdr despite an existing lock'
+else
+  pass
+fi
+
+# ------------------------------------------------------- merge backfill
+
+MERGE_ROOT="$TMP/merge"
+make_repo "$MERGE_ROOT"
+git -C "$MERGE_ROOT/project" fetch origin main >/dev/null 2>&1
+git -C "$MERGE_ROOT/project" merge --ff-only origin/main >/dev/null 2>&1
+MERGE_BRANCH="upstream-watch/frontend-20260101-000000"
+MERGE_SHA="$(git -C "$MERGE_ROOT/project" rev-parse origin/main)"
+git -C "$MERGE_ROOT/project" branch "$MERGE_BRANCH" origin/main >/dev/null 2>&1
+git -C "$MERGE_ROOT/project" push origin "$MERGE_BRANCH" >/dev/null 2>&1
+write_profile "$MERGE_ROOT/project.json" selftest-merge "$MERGE_ROOT/project" "$MERGE_ROOT/runtime"
+jq '.git.syncLocalMain = false
+    | .modules.merge = {enabled: true}
+    | .targets = {x: {ecosystem: "npm", package: "x"}}' \
+  "$MERGE_ROOT/project.json" > "$MERGE_ROOT/project.json.tmp"
+mv "$MERGE_ROOT/project.json.tmp" "$MERGE_ROOT/project.json"
+mkdir -p "$MERGE_ROOT/runtime/logs" "$MERGE_ROOT/runtime/reports" "$MERGE_ROOT/runtime/locks"
+printf '{"enabled":true,"autoMergeToMain":false}\n' > "$MERGE_ROOT/runtime/state.json"
+printf -- '- 2026-11-28 | x | 1.0.0 | apply | selftest\n' > "$MERGE_ROOT/runtime/decisions.md"
+jq -n --arg branch "$MERGE_BRANCH" --arg commit "$MERGE_SHA" \
+  '{batch: "frontend", branch: $branch, targets: ["x"], versions: {x: "1.0.0"},
+    commit: $commit, status: "ok"}' \
+  > "$MERGE_ROOT/runtime/reports/apply-frontend-20260101-000000.json"
+
+run_capture merge-backfill env UPSTREAM_WATCH_PROFILE="$MERGE_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/merge.sh" --no-push
+has 'merge backfill log' "$TMP/merge-backfill.out" '已回写'
+has 'merge decisions done' "$MERGE_ROOT/runtime/decisions.md" '| done |'
+if grep -q '| apply |' "$MERGE_ROOT/runtime/decisions.md"; then
+  bad 'merge backfill left an apply line'
+else
+  pass
+fi
+
+# ------------------------------------------------------- render stale plist
+
+RENDER_ROOT="$TMP/render"
+make_repo "$RENDER_ROOT"
+write_profile "$RENDER_ROOT/project.json" selftest-render "$RENDER_ROOT/project" "$RENDER_ROOT/runtime"
+jq '.launchd.labelPrefix = "com.example.selftest"
+    | .launchd.labelSuffixes = {watch: "daily"}
+    | .launchd.jobs = {watch: {enabled: true, kind: "calendar", hour: 9, minute: 7,
+                               script: "bin/watch.sh"}}' \
+  "$RENDER_ROOT/project.json" > "$RENDER_ROOT/project.json.tmp"
+mv "$RENDER_ROOT/project.json.tmp" "$RENDER_ROOT/project.json"
+mkdir -p "$RENDER_ROOT/runtime/generated/launchd"
+python3 - "$RENDER_ROOT/runtime/generated/launchd/com.example.selftest.old.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], 'wb') as fh:
+    plistlib.dump({"Label": "com.example.selftest.old"}, fh)
+PY
+
+run_capture render env UPSTREAM_WATCH_PROFILE="$RENDER_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/render-runtime.sh"
+if [[ -f "$RENDER_ROOT/runtime/generated/launchd/com.example.selftest.daily.plist" ]]; then
+  pass
+else
+  bad 'render did not create the enabled plist'
+fi
+if [[ ! -f "$RENDER_ROOT/runtime/generated/launchd/com.example.selftest.old.plist" ]]; then
+  pass
+else
+  bad 'render kept a stale plist'
+fi
+has 'render labels file' "$RENDER_ROOT/runtime/generated/launchd/labels.txt" 'com.example.selftest.daily'
+
+FAKEBIN="$RENDER_ROOT/fakebin"
+mkdir -p "$FAKEBIN" "$RENDER_ROOT/home"
+cat > "$FAKEBIN/launchctl" <<'SH'
+#!/bin/sh
+echo "$@" >> "$LAUNCHCTL_LOG"
+if [ "$1" = "list" ]; then
+  printf '%s\t%s\t%s\n' '-' '0' 'com.example.selftest.old'
+  printf '%s\t%s\t%s\n' '-' '0' 'com.example.selftest.daily'
+fi
+exit 0
+SH
+chmod +x "$FAKEBIN/launchctl"
+LAUNCHCTL_LOG="$RENDER_ROOT/launchctl.log"
+run_capture launchd-install env HOME="$RENDER_ROOT/home" PATH="$FAKEBIN:$PATH" \
+  LAUNCHCTL_LOG="$LAUNCHCTL_LOG" UPSTREAM_WATCH_PROFILE="$RENDER_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/launchd.sh" install
+has 'launchd prune log' "$LAUNCHCTL_LOG" 'com.example.selftest.old'
+has 'launchd removed stale' "$TMP/launchd-install.out" 'removed stale com.example.selftest.old'
+if [[ -f "$RENDER_ROOT/home/Library/LaunchAgents/com.example.selftest.daily.plist" ]]; then
+  pass
+else
+  bad 'launchd install did not install the enabled plist'
+fi
+
+# -------------------------------------------------------------- rollback
+
+RB_ROOT="$TMP/rb"
+make_repo "$RB_ROOT"
+git -C "$RB_ROOT/project" fetch origin main >/dev/null 2>&1
+git -C "$RB_ROOT/project" merge --ff-only origin/main >/dev/null 2>&1
+RB_SHA="$(git -C "$RB_ROOT/project" rev-parse HEAD)"
+write_profile "$RB_ROOT/project.json" selftest-rollback "$RB_ROOT/project" "$RB_ROOT/runtime"
+mkdir -p "$RB_ROOT/runtime/logs" "$RB_ROOT/runtime/generated/sandbox"
+: > "$RB_ROOT/runtime/generated/sandbox/upstream-watch-local.sb"
+: > "$RB_ROOT/runtime/generated/sandbox/upstream-watch-net.sb"
+printf '#!/bin/sh\nexit 0\n' > "$RB_ROOT/runtime/generated/sandbox/sandbox-run.sh"
+chmod +x "$RB_ROOT/runtime/generated/sandbox/sandbox-run.sh"
+
+run_capture rollback env UPSTREAM_WATCH_PROFILE="$RB_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/rollback.sh" "$RB_SHA"
+has 'rollback verification output' "$TMP/rollback.out" '验证通过，未推送'
+if grep -q 'unbound variable' "$TMP/rollback.out" 2>/dev/null; then
+  bad 'rollback.sh hit an unbound variable'
+else
+  pass
+fi
+if [[ -d "$RB_ROOT/runtime/rollback-worktree" ]]; then
+  pass
+else
+  bad 'rollback.sh did not create the rollback worktree'
+fi
+
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+exit $((FAIL > 0 ? 1 : 0))

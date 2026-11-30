@@ -3,6 +3,10 @@
 记录 2026-11-19 从零接入 herdr 并行巡检、worktree 实施、自动合并 main 时**实际走过的错路**。
 每条包含：症状、根因、修复、下次怎么避免。按「以后别再犯」的价值排序。
 
+> 2026-11-28 注：以下 1–28 条记录的是迁移前 in-project 架构（`.agents/upstream-watch`、旧 agent 名、
+> 仓库内 `reports/`）。当前路径、agent 名和锁位置以 `AGENTS.md` 与 `bin/` 代码为准；
+> 第 4、25、28 条已按现状补注。
+
 ## 硬规则（先看这 7 条）
 
 1. **Bash 里变量后面紧跟中文标点，一律写 `${VAR}`**。`$TODAY（` 会被当成变量名 `TODAY（`，报 `unbound variable`。
@@ -13,7 +17,7 @@
 6. **main 合并只在独立 `merge-worktree` 里做**，绝不在用户的主工作区 checkout/merge。
 7. **推 main 是对外动作**：必须先得到用户明确授权，不能用别的工具绕过权限拦截。
 
-## 错路清单（共 21 条）
+## 错路清单（共 28 条）
 
 ### 1. 一个 agent 管 21 个 target，跑 15 分钟还没收敛
 
@@ -46,6 +50,7 @@
 - 根因：并行脚本默认 `tab` 的第一个 pane 是空闲 shell，但它已被上一轮 agent 占用。
 - 修复：只挑 `agent == null` 的 pane；没有就 `herdr pane split` 新建；启动失败最多重试 3 次。
 - 避免：pane 是资源，不是槽位；先查状态再分配。
+- 2026-11-28 现状：`watch.sh` 对 `herdr agent start` 做 3 次重试；pane 仍只选 `agent == null`。
 
 ### 5. 刚 `agent start` 就立刻 `agent prompt`
 
@@ -231,6 +236,7 @@
   - 移动端列表实际读的是 terminal title，因此还要对每个 agent 发送
     `/rename <显示名>`；这一步不执行任务，只改会话标题。
 - 避免：会话显示名由脚本每轮显式设置，不要依赖上一次 agent 的 terminal topic。
+- 2026-11-28 现状：`closeUnusedPanes` 默认 `false`，且只在启动阶段、下发任务前清理；不是每轮结束后清理。
 
 ### 26. 同一 target 被重复派发
 
@@ -266,6 +272,8 @@
   - `watch.sh` 在同步 installed 前调用它；`merge.sh` 推送 main 后也调用它。
   - `sync-installed.py` 自己先执行 `git fetch origin main`。
 - 避免：只读基线要来自远端最新提交；本地工作区是缓存，不是事实源。
+- 2026-11-28 修复：`577594e` 把 `REMOTE`/`BASE`/`BASE_REF` 的赋值折进了 `log()` 函数体，
+  `set -u` 下 `$BASE` 未绑定，脚本一启动就退出；已恢复顶层赋值，并加 `bin/script-selftest.sh` 回归。
 
 ## 复盘：如果重来一次
 

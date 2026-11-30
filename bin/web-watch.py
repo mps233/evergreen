@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime
 from difflib import unified_diff
 from html.parser import HTMLParser
@@ -65,7 +66,32 @@ RUNTIME = Path(os.environ.get("UW_RUNTIME_ROOT") or PROFILE_DATA["runtimeRoot"])
 SOURCES = RUNTIME / "web-sources.json"
 STATE = RUNTIME / "web-state.json"
 REPORTS = RUNTIME / "reports"
-LOCK = RUNTIME / ".web-watch.lock"
+LOCK = RUNTIME / "locks" / ".web-watch.lock"
+LOCK_STALE_SECONDS = 3600
+
+
+@contextmanager
+def state_lock():
+    """Serialize state-changing web commands across the CLI and the dashboard."""
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.mkdir(LOCK)
+    except FileExistsError:
+        try:
+            if time.time() - LOCK.stat().st_mtime > LOCK_STALE_SECONDS:
+                LOCK.rmdir()
+                os.mkdir(LOCK)
+            else:
+                raise SystemExit("another web-watch operation is running")
+        except FileNotFoundError:
+            os.mkdir(LOCK)
+    try:
+        yield
+    finally:
+        try:
+            LOCK.rmdir()
+        except FileNotFoundError:
+            pass
 
 
 def now_iso() -> str:
@@ -113,7 +139,7 @@ def public_host(host: str) -> bool:
             return False
         if ALLOW_FAKE_IP and not literal and addr in FAKE_IP_NET:
             continue
-        if (addr.is_private or addr.is_loopback or addr.is_link_local
+        if (not addr.is_global or addr.is_private or addr.is_loopback or addr.is_link_local
                 or addr.is_multicast or addr.is_reserved or addr.is_unspecified):
             return False
     return True
@@ -265,6 +291,8 @@ def parse_selector(selector: str):
 
 
 class SafeRedirect(urllib.request.HTTPRedirectHandler):
+    max_redirections = MAX_REDIRECTS
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         validate_url(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -395,55 +423,59 @@ def cmd_list(args) -> int:
 
 def cmd_add(args) -> int:
     payload = json.loads(args.json) if args.json and args.json != "-" else json.load(sys.stdin)
-    sources = load_sources()
-    src = validate_source(payload, sources)
-    sources.append(src)
-    atomic_write(SOURCES, sources)
+    with state_lock():
+        sources = load_sources()
+        src = validate_source(payload, sources)
+        sources.append(src)
+        atomic_write(SOURCES, sources)
     print(json.dumps(src, ensure_ascii=False))
     return 0
 
 
 def cmd_update(args) -> int:
     payload = json.loads(args.json) if args.json and args.json != "-" else json.load(sys.stdin)
-    sources = load_sources()
-    for i, src in enumerate(sources):
-        if src["slug"] == args.slug:
-            merged = {**src, **payload}
-            sources[i] = validate_source(merged, sources, current_slug=args.slug)
-            atomic_write(SOURCES, sources)
-            print(json.dumps(sources[i], ensure_ascii=False))
-            return 0
+    with state_lock():
+        sources = load_sources()
+        for i, src in enumerate(sources):
+            if src["slug"] == args.slug:
+                merged = {**src, **payload}
+                sources[i] = validate_source(merged, sources, current_slug=args.slug)
+                atomic_write(SOURCES, sources)
+                print(json.dumps(sources[i], ensure_ascii=False))
+                return 0
     raise SystemExit(f"unknown source: {args.slug}")
 
 
 def cmd_remove(args) -> int:
-    sources = load_sources()
-    kept = [s for s in sources if s["slug"] != args.slug]
-    if len(kept) == len(sources):
-        raise SystemExit(f"unknown source: {args.slug}")
-    atomic_write(SOURCES, kept)
-    state = load_json(STATE, {})
-    state.pop(args.slug, None)
-    atomic_write(STATE, state)
+    with state_lock():
+        sources = load_sources()
+        kept = [s for s in sources if s["slug"] != args.slug]
+        if len(kept) == len(sources):
+            raise SystemExit(f"unknown source: {args.slug}")
+        atomic_write(SOURCES, kept)
+        state = load_json(STATE, {})
+        state.pop(args.slug, None)
+        atomic_write(STATE, state)
     print(f"removed {args.slug}")
     return 0
 
 
 def cmd_check(args) -> int:
-    sources = [s for s in load_sources() if s.get("enabled", True)]
-    if args.slug:
-        sources = [s for s in sources if s["slug"] == args.slug]
-    state = load_json(STATE, {})
-    out = {"checked": [], "changed": [], "errors": [], "skipped": []}
-    for src in sources:
-        check_one(src, state, args.force, out)
-    atomic_write(STATE, state)
-    if args.json:
-        print(json.dumps(out, ensure_ascii=False, indent=2))
-    else:
-        print(f"checked={len(out['checked'])} changed={len(out['changed'])} "
-              f"skipped={len(out['skipped'])} errors={len(out['errors'])}")
-    return 0 if not out["errors"] else 1
+    with state_lock():
+        sources = [s for s in load_sources() if s.get("enabled", True)]
+        if args.slug:
+            sources = [s for s in sources if s["slug"] == args.slug]
+        state = load_json(STATE, {})
+        out = {"checked": [], "changed": [], "errors": [], "skipped": []}
+        for src in sources:
+            check_one(src, state, args.force, out)
+        atomic_write(STATE, state)
+        if args.json:
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            print(f"checked={len(out['checked'])} changed={len(out['changed'])} "
+                  f"skipped={len(out['skipped'])} errors={len(out['errors'])}")
+        return 0 if not out["errors"] else 1
 
 
 def main() -> int:

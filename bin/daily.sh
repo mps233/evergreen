@@ -45,8 +45,17 @@ step 巡检 "$UW_TOOL_ROOT/bin/watch.sh"
 # 日常维护（报告里标 | apply | 的）直接进实施队列，不打扰用户。
 # autoApply=false 时只巡检：不分类、不写 decisions、不触发实施。
 if [[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]]; then
-  REPORT="$WATCH_DIR/reports/$(date +%F).md"
-  if [[ -f "$REPORT" ]]; then
+  REPORT="$WATCH_DIR/reports/$TODAY.md"
+  RUN_STATUS="$(jq -r '.lastRun.status // empty' "$STATE" 2>/dev/null || true)"
+  RUN_STARTED="$(jq -r '.lastRun.startedAt // empty' "$STATE" 2>/dev/null || true)"
+  RUN_DATE="${RUN_STARTED%%T*}"
+  if [[ ! -f "$REPORT" ]]; then
+    echo "[$(date +%H:%M:%S)] 没有本轮报告，跳过分类" | tee -a "$LOG"
+  elif [[ "$RUN_DATE" != "$TODAY" ]]; then
+    echo "[$(date +%H:%M:%S)] 报告不是本轮（lastRun=${RUN_DATE:-missing}），跳过分类" | tee -a "$LOG"
+  elif [[ "$RUN_STATUS" != "ok" && "$RUN_STATUS" != "partial" ]]; then
+    echo "[$(date +%H:%M:%S)] 巡检 status=${RUN_STATUS:-missing}，跳过自动分类" | tee -a "$LOG"
+  else
     # classify.sh is Bash-3 compatible; /bin/bash avoids the transient
     # /opt/homebrew/bin/bash "cannot execute binary" failure seen under launchd.
     if ! /bin/bash "$UW_TOOL_ROOT/bin/classify.sh" "$REPORT" >>"$LOG" 2>&1; then
@@ -56,8 +65,6 @@ if [[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]]; then
         echo "[$(date +%H:%M:%S)] 自动分类 重试仍失败，继续下一步" | tee -a "$LOG"
       fi
     fi
-  else
-    echo "[$(date +%H:%M:%S)] 没有本轮报告，跳过分类" | tee -a "$LOG"
   fi
 else
   echo "[$(date +%H:%M:%S)] autoApply=false，跳过自动分类" | tee -a "$LOG"

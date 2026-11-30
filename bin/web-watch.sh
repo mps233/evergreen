@@ -25,13 +25,6 @@ LOG="$UW_LOGS/web-$TODAY.log"
 mkdir -p "$UW_LOGS" "$UW_REPORTS"
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 
-LOCK="$UW_LOCKS/.web-watch.lock"
-if ! mkdir "$LOCK" 2>/dev/null; then
-  log "网页巡检已在运行，跳过"
-  exit 0
-fi
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
-
 ARGS=(check --json)
 (( FORCE )) && ARGS+=(--force)
 [[ -n "$SLUG" ]] && ARGS+=(--slug "$SLUG")

@@ -17,12 +17,13 @@ want_channel() { [[ -z "$CHANNELS" || " $CHANNELS " == *" $1 "* ]]; }
 title="${1:-$(uw_cfg '.notifications.titlePrefix // "upstream-watch"' 2>/dev/null || echo upstream-watch)}"
 shift || true
 body=""
+sound="request"
 dry_run=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --body) body="${2:-}"; shift 2 || shift ;;
-    --sound) shift 2 || shift ;;
+    --sound) sound="${2:-request}"; shift 2 || shift ;;
     --dry-run) dry_run=1; shift ;;
     *) shift ;;
   esac
@@ -41,7 +42,7 @@ if (( dry_run )); then
 fi
 
 if want_channel herdr && command -v herdr >/dev/null 2>&1; then
-  out="$(herdr notification show "$title" --body "$body" --sound request 2>&1 || true)"
+  out="$(herdr notification show "$title" --body "$body" --sound "$sound" 2>&1 || true)"
   if [[ "$out" == *'"shown":true'* ]]; then
     exit 0
   fi

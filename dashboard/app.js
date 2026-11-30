@@ -90,8 +90,10 @@ async function loadSummary() {
   $('#lastApplyMeta').textContent = la.startedAt ? `${fmt(la.startedAt)} · ${rel(la.startedAt)}` : '没有实施记录';
 
   const lm = s.state.lastMerge || {};
-  $('#lastMerge').textContent = lm.sha ? lm.sha.slice(0, 8) : (lm.status || '—');
-  $('#lastMergeMeta').textContent = lm.startedAt ? `${fmt(lm.startedAt)} · ${rel(lm.startedAt)}` : '没有合并记录';
+  const lmSha = lm.mainSha || lm.sha || '';
+  const lmAt = lm.at || lm.startedAt || '';
+  $('#lastMerge').textContent = lmSha ? lmSha.slice(0, 8) : (lm.status || '—');
+  $('#lastMergeMeta').textContent = lmAt ? `${fmt(lmAt)} · ${rel(lmAt)}` : '没有合并记录';
 
   const rows = (s.launchd || []).map((j) => `
     <tr>

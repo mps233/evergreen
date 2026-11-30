@@ -13,12 +13,11 @@ uw_load_profile
 LOG="$UW_LOGS/local-sync.log"
 mkdir -p "$UW_LOGS"
 
-log() { printf
 REMOTE="$(uw_git_remote)"
 BASE="$(uw_git_base)"
 BASE_REF="$(uw_base_ref)"
-BRANCH_PREFIX="$(uw_branch_prefix)"
- '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >>"$LOG"; }
+
+log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >>"$LOG"; }
 
 branch="$(git -C "$UW_PROJECT_ROOT" branch --show-current 2>/dev/null || true)"
 if [[ "$branch" != "$BASE" ]]; then

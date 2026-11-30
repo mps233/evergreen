@@ -13,7 +13,7 @@ function makeFixture() {
   for (const dir of ['data', 'client/src', 'go', '.git', '.github']) {
     fs.mkdirSync(path.join(project, dir), { recursive: true });
   }
-  for (const dir of ['reports', 'worktrees', 'cache', 'generated/sandbox', 'logs', 'locks']) {
+  for (const dir of ['reports', 'worktrees', 'cache', 'generated/sandbox', 'logs', 'locks', 'apply-slots']) {
     fs.mkdirSync(path.join(runtime, dir), { recursive: true });
   }
   fs.writeFileSync(path.join(project, 'data/secret.key'), 'fixture\n');

@@ -51,8 +51,13 @@ fi
 
 LOCK="$WATCH_DIR/.apply-trigger.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
-  log "已有 apply 触发器在运行，退出"
-  exit 0
+  LOCK_MTIME="$(stat -f %m "$LOCK" 2>/dev/null || echo 0)"
+  LOCK_AGE=$(( $(date +%s) - LOCK_MTIME ))
+  if (( LOCK_AGE > 10800 )); then
+    log "WARN: 清除超过 3 小时的 apply 锁"
+    rmdir "$LOCK" 2>/dev/null || true
+  fi
+  mkdir "$LOCK" 2>/dev/null || { log "已有 apply 触发器在运行，退出"; exit 0; }
 fi
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 

@@ -1,6 +1,6 @@
 #!/opt/homebrew/bin/bash
-# Minimal standalone-tool dispatcher. The full subcommands are ported in later
-# phases; this scaffold provides profile resolution and diagnostics.
+# Standalone dispatcher: profile resolution, status/pending, render, dashboard,
+# web sources, launchd and diagnostics. The pipeline itself lives in bin/*.sh.
 
 set -euo pipefail
 
@@ -119,7 +119,7 @@ case "$CMD" in
     exec "$TOOL_ROOT/bin/pending.sh" "${ARGS[@]:1}"
     ;;
   version)
-    printf 'upstream-watch 0.2.0 (phase 3)\n'
+    printf 'upstream-watch 0.2.0\n'
     ;;
   help|-h|--help)
     usage

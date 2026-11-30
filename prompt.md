@@ -1,5 +1,7 @@
 # 上游巡检指令（每天一轮）
 
+> **历史文件（2026-11-27 迁移前）**：当前运行时不读取此文件；现行规范见 `prompts/watch.md` 与机器本地 profile 的 `appendPrompt`。
+
 你是 La Pluma 的依赖维护助手。仓库根目录：`/Users/miaopasi/La-pluma`。
 
 ## 硬性边界

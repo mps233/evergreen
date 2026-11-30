@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Local dashboard for upstream-watch.
 
-Read-only status plus managed web sources. Binds 127.0.0.1; state-changing
-POSTs require a same-origin request and the X-UW-Dashboard header.
+Status, managed web sources, and an explicit watch trigger. Binds 127.0.0.1;
+state-changing POSTs require a same-origin request and the X-UW-Dashboard header.
 """
 from __future__ import annotations
 
@@ -189,8 +189,8 @@ def summary() -> dict:
             "autoApply": state.get("autoApply", False),
             "autoMergeToMain": state.get("autoMergeToMain", False),
             "lastRun": state.get("lastRun", {}),
-            "lastApply": state.get("lastApply", {}),
-            "lastMerge": state.get("lastMerge", {}),
+            "lastApply": state.get("lastApplyRun", {}),
+            "lastMerge": state.get("lastMergeRun", {}),
         },
         "pending": pending_counts(),
         "launchd": launchd_rows(),
@@ -218,8 +218,8 @@ def runs() -> dict:
             "status": data.get("status", ""),
             "commit": data.get("commit", ""),
         })
-    return {"lastRun": state.get("lastRun", {}), "lastApply": state.get("lastApply", {}),
-            "lastMerge": state.get("lastMerge", {}), "records": records}
+    return {"lastRun": state.get("lastRun", {}), "lastApply": state.get("lastApplyRun", {}),
+            "lastMerge": state.get("lastMergeRun", {}), "records": records}
 
 
 def reports() -> list[dict]:
@@ -275,6 +275,9 @@ def web_action(payload: dict) -> dict:
 
 
 def start_watch(group: str | None) -> dict:
+    lock = RUNTIME / "locks" / ".watch.lock"
+    if lock.exists():
+        return {"ok": False, "error": "已有巡检在运行", "lock": str(lock)}
     cmd = [str(TOOL_ROOT / "bin" / "watch.sh")]
     if group:
         cmd += ["--group", group]

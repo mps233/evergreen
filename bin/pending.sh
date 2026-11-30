@@ -89,7 +89,7 @@ while IFS=$'\t' read -r branch detail; do
     esac
     if is_visual_target "$t" && ! visual_ok "$t" "$v"; then
       held="$held ${t}(${v})"
-      held_cmds="${held_cmds}    bash ${WATCH_DIR}/bin/decide.sh ${t} ${v} V \"已检查\"
+      held_cmds="${held_cmds}    bash ${UW_TOOL_ROOT}/bin/decide.sh ${t} ${v} V \"已检查\"
 "
     fi
   done

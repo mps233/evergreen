@@ -53,7 +53,8 @@
         "kind": "calendar",
         "hour": 9,
         "minute": 7,
-        "enabled": true
+        "enabled": true,
+        "script": "bin/daily.sh"
       },
       "activity": {
         "kind": "calendar",
@@ -500,14 +501,12 @@
     "watch": {
       "enabled": true,
       "maxParallel": 4,
-      "prompt": "prompts/watch.md",
-      "appendPrompt": "prompts/watch.append.md"
+      "prompt": "prompts/watch.md"
     },
     "apply": {
       "enabled": true,
       "maxParallel": 2,
-      "prompt": "prompts/apply.md",
-      "appendPrompt": "prompts/apply.append.md"
+      "prompt": "prompts/apply.md"
     },
     "merge": {
       "enabled": true,
@@ -516,7 +515,6 @@
     "activity": {
       "enabled": true,
       "prompt": "prompts/activity.md",
-      "appendPrompt": "prompts/activity.append.md",
       "state": "activity-state.json"
     },
     "research": {
@@ -527,7 +525,6 @@
         "tooling-security"
       ],
       "prompt": "prompts/research.md",
-      "appendPrompt": "prompts/research.append.md",
       "state": "research-state.json"
     },
     "statusWatch": {
@@ -536,6 +533,9 @@
     "gc": {
       "enabled": true,
       "days": 1
+    },
+    "web": {
+      "enabled": false
     },
     "rollback": {
       "enabled": true

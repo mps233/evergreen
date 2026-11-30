@@ -6,6 +6,7 @@
 // Run: node hooks/selftest.cjs
 
 const path = require('path');
+const fs = require('fs');
 const { spawnSync } = require('child_process');
 
 const { makeFixture, cleanup } = require('../tests/fixture.js');
@@ -71,6 +72,31 @@ function bash(guard, command, want) {
 
 function write(guard, file_path, want) {
   expect(guard, 'Write', { file_path, content: 'x' }, want, file_path);
+}
+
+function callSlot(tool, input) {
+  return call('apply-guard.cjs', tool, input, {
+    UW_APPLY_SLOT: 'frontend',
+    UW_APPLY_BRANCH: 'upstream-watch/selftest-1',
+  });
+}
+
+function expectSlot(tool, input, want, label) {
+  const got = callSlot(tool, input);
+  if (got === want) {
+    passed++;
+    return;
+  }
+  failed++;
+  console.log(`FAIL apply-guard.cjs ${tool} ${label}\n  want=${want} got=${got}\n  input=${JSON.stringify(input)}`);
+}
+
+function bashSlot(command, want) {
+  expectSlot('Bash', { command }, want, command);
+}
+
+function writeSlot(file_path, want, label) {
+  expectSlot('Write', { file_path, content: 'x' }, want, label);
 }
 
 /* ------------------------------------------------------------- watch */
@@ -223,6 +249,34 @@ write(A, path.join(REPORTS, 'apply-frontend.json'), 'allow');
 write(A, path.join(REPORTS, '2026-11-26-applied-frontend.md'), 'allow');
 write(A, path.join(WATCH, 'decisions.md'), 'deny');
 write(A, path.join(WATCH, 'state.json'), 'deny');
+
+/* ---------------------------------------------- apply slot binding */
+
+if (fixture) {
+  const slotPath = path.join(WATCH, 'apply-slots', 'frontend.json');
+  fs.writeFileSync(slotPath, JSON.stringify({
+    worktree: WT,
+    branch: 'upstream-watch/selftest-1',
+    batch: 'frontend',
+    stamp: '20260101-000000',
+  }), { mode: 0o600 });
+
+  writeSlot(path.join(WTCLIENT, 'package.json'), 'allow', 'slot own worktree write');
+  writeSlot(path.join(WORKTREES, 'other-wt', 'client', 'package.json'), 'deny', 'slot sibling worktree write');
+  writeSlot(path.join(WT, 'secret.key'), 'deny', 'slot sensitive write');
+  writeSlot(path.join(REPORTS, 'apply-frontend-20260101-000000.json'), 'allow', 'slot own record');
+  writeSlot(path.join(REPORTS, 'apply-backend-20260101-000000.json'), 'deny', 'slot forged record');
+  writeSlot(path.join(REPORTS, '2026-11-26-applied-frontend-20260101-000000.md'), 'allow', 'slot own applied report');
+  writeSlot(path.join(REPORTS, '2026-11-26-applied-backend-20260101-000000.md'), 'deny', 'slot forged applied report');
+  bashSlot(`git -C ${WT} push origin upstream-watch/selftest-1`, 'allow');
+  bashSlot(`git -C ${WT} push origin upstream-watch/other`, 'deny');
+  bashSlot(`git -C ${WORKTREES}/other-wt status --porcelain`, 'deny');
+  bashSlot(`git -C ${WT} worktree remove --force ${WORKTREES}/other-wt`, 'deny');
+  bashSlot(`mkdir -p ${WORKTREES}/other-wt/scratch`, 'deny');
+  bashSlot(`cd ${WORKTREES}/other-wt`, 'deny');
+} else {
+  console.log('SKIP apply slot tests: an explicit profile is not hermetic');
+}
 
 /* ---------------------------------------------------- activity/research */
 

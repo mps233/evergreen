@@ -145,10 +145,19 @@ fi
 
 # --- locks ------------------------------------------------------------------
 LOCK_FOUND=0
-for lock in .apply-trigger.lock .merge.lock; do
-  lp="$WATCH_DIR/$lock"
+LOCK_PATHS=(
+  "$WATCH_DIR/.apply-trigger.lock"
+  "$WATCH_DIR/.merge.lock"
+  "$UW_LOCKS/.merge.lock"
+  "$UW_LOCKS/.watch.lock"
+  "$WATCH_DIR/.rollback.lock"
+  "$WATCH_DIR/.gc.lock"
+  "$UW_LOCKS/.web-watch.lock"
+)
+for lp in "${LOCK_PATHS[@]}"; do
   [[ -d "$lp" ]] || continue
   LOCK_FOUND=1
+  lock="${lp#"$WATCH_DIR"/}"
   LOCK_AGE="$(file_age_seconds "$lp")"
   [[ "$LOCK_AGE" =~ ^[0-9]+$ ]] || LOCK_AGE=0
   if (( LOCK_AGE > 7200 )); then

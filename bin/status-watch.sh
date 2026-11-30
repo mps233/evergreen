@@ -52,6 +52,18 @@ REVIEW="$(count_section '待决定（review 尚无裁决）' '待实施（最新
 APPLY="$(count_section '待实施（最新裁决为 apply）' "待合并（status=ok 且尚未进入 ${BASE_REF}）")"
 MERGE="$(count_section "待合并（status=ok 且尚未进入 ${BASE_REF}）")"
 REASONS="$(printf '%s\n' "$STATUS_OUT" | grep -E '^(WARN|FAIL)' | head -4 | tr '\n' '；' | cut -c1-180)"
+# Digest input must be stable across runs. Strip wall clock, relative ages and
+# absolute dates; otherwise every 6h check looks like a new alert.
+stable_reasons() {
+  printf '%s' "$1" | sed -E \
+    -e 's/[0-9]{2}:[0-9]{2}:[0-9]{2}//g' \
+    -e 's/[0-9]+ (秒|分钟|小时|天)前//g' \
+    -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}//g' \
+    -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+Z-]+//g' \
+    -e 's/ +/ /g' \
+    -e 's/^ //; s/ $//'
+}
+DIGEST_REASONS="$(stable_reasons "$REASONS")"
 
 TITLE_PREFIX="$(uw_cfg '.notifications.statusTitle // .notifications.titlePrefix // "上游维护"')"
 if (( RC == 2 )); then
@@ -70,7 +82,7 @@ fi
 
 ALERT=0
 (( RC != 0 || REVIEW + APPLY + MERGE > 0 )) && ALERT=1
-DIGEST="$(printf '%s\n%s\n%s\n%s\n%s\n' "$RC" "$REVIEW" "$APPLY" "$MERGE" "$REASONS" | shasum -a 256 | awk '{print $1}')"
+DIGEST="$(printf '%s\n%s\n%s\n%s\n%s\n' "$RC" "$REVIEW" "$APPLY" "$MERGE" "$DIGEST_REASONS" | shasum -a 256 | awk '{print $1}')"
 
 PREV_DIGEST=""
 PREV_STATUS=""

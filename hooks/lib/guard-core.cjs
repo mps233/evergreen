@@ -35,6 +35,10 @@ const PROFILE_HOME = CONFIG ? CONFIG.profileHome : '';
 const SANDBOX_PREFIX = CONFIG
   ? path.join(CONFIG.paths.generated, 'sandbox', 'sandbox-prefix.sh')
   : '';
+// Stable per-agent identity; the slot file is rewritten each round with the
+// current worktree/branch. This keeps fixed apply sessions safe to reuse.
+const APPLY_SLOT = process.env.UW_APPLY_SLOT || '';
+const APPLY_BRANCH = process.env.UW_APPLY_BRANCH || '';
 
 const GIT_CFG = (CONFIG && CONFIG.config.git) || {};
 const REMOTE = GIT_CFG.remote || 'origin';
@@ -124,6 +128,10 @@ function relMatch(rel, pattern) {
   if (pattern.endsWith('*')) return path.posix.basename(norm).startsWith(pattern.slice(0, -1));
   if (pattern.includes('/')) return norm === pattern || norm.startsWith(pattern + '/');
   return path.posix.basename(norm) === pattern;
+}
+
+function reEscape(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function isSensitiveRel(rel) {
@@ -277,11 +285,14 @@ function gitTokenError(a) {
   return null;
 }
 
-function gitRead(args) {
+function gitRead(args, kind) {
   let i = 0;
   if (args[0] === '-C') {
     const p = args[1];
     if (!p || !readable(p)) return deny('git -C outside repo denied');
+    if (kind === 'apply' && under(REAL_WORKTREES, real(p)) && !inOwnWorktree(p)) {
+      return deny('git -C outside own worktree denied');
+    }
     i = 2;
   }
   const sub = args[i];
@@ -317,7 +328,7 @@ function gitAdd(rest, wt) {
     if (/[*?\[\]{}]/.test(a)) return deny('git add glob denied: ' + a);
     if (/(^|[\\/])\.\.([\\/]|$)/.test(a)) return deny('git add parent path denied: ' + a);
     const resolved = a.startsWith('/') ? a : path.resolve(real(wt), a);
-    if (!under(REAL_WORKTREES, resolved)) return deny('git add path outside worktree: ' + a);
+    if (!inOwnWorktree(resolved)) return deny('git add path outside own worktree: ' + a);
     const inner = path.relative(real(wt), resolved).split(path.sep).join('/');
     if (isSensitiveRel(inner)) return deny('git add sensitive path denied: ' + a);
     if (protectedRel(inner)) return deny('git add protected path denied: ' + a);
@@ -350,6 +361,11 @@ function gitPush(rest) {
     if (!BRANCH_RE.test(src)) {
       return deny('git push source denied: ' + r);
     }
+    const slot = applySlot();
+    const expected = (slot && slot.branch) || APPLY_BRANCH;
+    if (expected && src !== expected) {
+      return deny('git push source must be ' + expected);
+    }
     if (colon >= 0) {
       const dst = r.slice(colon + 1);
       if (dst !== 'refs/heads/' + src) return deny('git push destination denied: ' + r);
@@ -377,10 +393,14 @@ function gitWorktree(rest) {
     const positional = rest.slice(1).filter((a) => !a.startsWith('-') && a !== branch);
     const pathArg = positional[0];
     const base = positional[1];
-    if (!pathArg || !under(REAL_WORKTREES, pathArg)) {
-      return deny('worktree path must be inside the runtime worktrees directory');
+    if (!pathArg || !inOwnWorktree(pathArg)) {
+      return deny('worktree path must be the apply worktree');
     }
     if (/\s/.test(pathArg)) return deny('worktree path with whitespace denied');
+    const slot = applySlot();
+    if (slot && branch !== slot.branch) {
+      return deny('worktree branch must be ' + slot.branch);
+    }
     if (base !== BASE_BRANCH) return deny('worktree base must be ' + BASE_BRANCH);
     return allow('git worktree add');
   }
@@ -388,7 +408,7 @@ function gitWorktree(rest) {
     const bad = firstBadFlag(rest.slice(1), ['--force'], []);
     if (bad) return deny('git worktree remove flag denied: ' + bad);
     const p = rest.slice(1).find((a) => !a.startsWith('-'));
-    if (!p || !under(REAL_WORKTREES, p)) return deny('worktree remove outside worktrees denied');
+    if (!p || !inOwnWorktree(p)) return deny('worktree remove outside own worktree denied');
     return allow('git worktree remove');
   }
   return deny('git worktree action denied: ' + (action || '(none)'));
@@ -407,7 +427,7 @@ function gitApply(args) {
 
   if (GIT_READ_SUBS.has(sub)) {
     if (wt && !readable(wt)) return deny('git -C outside repo denied');
-    return gitRead(args);
+    return gitRead(args, 'apply');
   }
   // worktree add/remove validate their own target path and branch, so -C is optional.
   if (sub === 'worktree') return gitWorktree(rest);
@@ -767,7 +787,7 @@ function lsRead(args) {
   return allow('ls');
 }
 
-function jqRead(args) {
+function jqRead(args, kind) {
   const bad = firstBadFlag(
     args,
     ['-r', '--raw-output', '-c', '--compact-output', '-e', '--exit-status',
@@ -777,7 +797,12 @@ function jqRead(args) {
   );
   if (bad) return deny('jq flag denied: ' + bad);
   const pos = args.filter((a) => !a.startsWith('-'));
-  for (const f of pos.slice(1)) if (!readable(f)) return deny('jq file denied: ' + f);
+  for (const f of pos.slice(1)) {
+    if (!readable(f)) return deny('jq file denied: ' + f);
+    if (kind === 'apply' && under(REAL_WORKTREES, real(f)) && !inOwnWorktree(f)) {
+      return deny('jq file outside own worktree denied: ' + f);
+    }
+  }
   return allow('jq');
 }
 
@@ -817,9 +842,21 @@ function mkdirRead(args, base) {
   return allow('mkdir');
 }
 
+function mkdirApply(args) {
+  const bad = firstBadFlag(args, ['-p', '--parents', '-v', '--verbose'], []);
+  if (bad) return deny('mkdir flag denied: ' + bad);
+  const dirs = args.filter((a) => !a.startsWith('-'));
+  if (!dirs.length) return deny('mkdir requires a path');
+  for (const d of dirs) {
+    if (/(^|[\\/])\.\.([\\/]|$)/.test(d)) return deny('mkdir parent path denied');
+    if (!inOwnWorktree(d)) return deny('mkdir outside own worktree denied: ' + d);
+  }
+  return allow('mkdir');
+}
+
 function cdApply(args) {
   const p = args[0];
-  if (!p || !under(REAL_WORKTREES, p)) return deny('cd must stay inside worktrees');
+  if (!p || !inOwnWorktree(p)) return deny('cd must stay inside the apply worktree');
   return allow('cd');
 }
 
@@ -827,13 +864,13 @@ function readBash(kind, argv) {
   const [c0, ...args] = argv;
   switch (c0) {
     case 'gh': return ghRead(args);
-    case 'git': return gitRead(args);
+    case 'git': return gitRead(args, kind);
     case 'npm': return npmRead(args);
     case 'go': return goRead(args);
     case 'rg': return rgRead(args);
     case 'grep': return grepRead(args);
     case 'ls': return lsRead(args);
-    case 'jq': return jqRead(args);
+    case 'jq': return jqRead(args, kind);
     case 'date': return dateRead(args);
     case 'pwd': return args.length ? deny('pwd takes no arguments') : allow('pwd');
     case 'mkdir': return mkdirRead(args, REPORTS);
@@ -871,10 +908,10 @@ function applyBash(argv) {
     case 'rg': return rgRead(args);
     case 'grep': return grepRead(args);
     case 'ls': return lsRead(args);
-    case 'jq': return jqRead(args);
+    case 'jq': return jqRead(args, 'apply');
     case 'date': return dateRead(args);
     case 'pwd': return args.length ? deny('pwd takes no arguments') : allow('pwd');
-    case 'mkdir': return mkdirRead(args, WORKTREES);
+    case 'mkdir': return mkdirApply(args);
     default: return deny('command denied: ' + c0);
   }
 }
@@ -885,15 +922,38 @@ function reportRel(p) {
   return path.relative(REAL_REPORTS, real(p)).split(path.sep).join('/');
 }
 
-// The single worktree this apply run owns, if the launcher declared one.
+// The worktree this apply run owns: a per-round slot file (preferred) or the
+// UW_APPLY_WORKTREE env injected at agent start (fallback).
 const APPLY_WORKTREE = process.env.UW_APPLY_WORKTREE ? real(process.env.UW_APPLY_WORKTREE) : '';
+
+function applySlot() {
+  if (!APPLY_SLOT || !/^[A-Za-z0-9._-]+$/.test(APPLY_SLOT)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(WATCH, 'apply-slots', APPLY_SLOT + '.json'), 'utf8'));
+    if (typeof data.worktree !== 'string' || typeof data.branch !== 'string') return null;
+    if (typeof data.batch !== 'string' || !/^[A-Za-z0-9._-]+$/.test(data.batch)) return null;
+    if (typeof data.stamp !== 'string' || !/^\d{8}-\d{6}$/.test(data.stamp)) return null;
+    const wt = real(data.worktree);
+    if (!under(REAL_WORKTREES, wt)) return null;
+    if (!BRANCH_RE.test(data.branch)) return null;
+    return { worktree: wt, branch: data.branch, batch: data.batch, stamp: data.stamp };
+  } catch (e) {
+    return null;
+  }
+}
+
+function ownWorktree() {
+  const slot = applySlot();
+  return slot ? slot.worktree : APPLY_WORKTREE;
+}
 
 function inOwnWorktree(p) {
   const r = real(p);
   if (!under(REAL_WORKTREES, r)) return false;
   // Fail closed: the apply launcher must declare the one worktree this run owns.
-  if (!APPLY_WORKTREE) return false;
-  return r === APPLY_WORKTREE || r.startsWith(APPLY_WORKTREE + path.sep);
+  const own = ownWorktree();
+  if (!own) return false;
+  return r === own || r.startsWith(own + path.sep);
 }
 
 function worktreeInner(p) {
@@ -911,10 +971,18 @@ function writable(kind, p) {
     if (under(REAL_WORKTREES, r)) {
       const inner = worktreeInner(r);
       if (!inner) return false;
+      if (!inOwnWorktree(r)) return false;
+      if (isSensitiveRel(inner)) return false;
       return !protectedRel(inner);
     }
     if (!under(REAL_REPORTS, r)) return false;
     const rel = reportRel(r);
+    const slot = applySlot();
+    if (slot) {
+      const suffix = slot.batch + '-' + slot.stamp;
+      const mdRe = new RegExp('^\\d{4}-\\d{2}-\\d{2}-applied-' + reEscape(suffix) + '\\.md$');
+      return rel === ('apply-' + suffix + '.json') || mdRe.test(rel);
+    }
     return /^\d{4}-\d{2}-\d{2}-applied[A-Za-z0-9._-]*\.md$/.test(rel)
       || /^apply-[A-Za-z0-9._-]+\.json$/.test(rel);
   }
@@ -962,6 +1030,9 @@ function decide(kind, tool, ti) {
 
   if (tool === 'Read') {
     const p = ti.file_path || ti.path || '';
+    if (kind === 'apply' && p && under(REAL_WORKTREES, real(p)) && !inOwnWorktree(p)) {
+      return deny('read outside own worktree denied: ' + p);
+    }
     return readable(p) ? allow('read repo') : deny('read denied: ' + p);
   }
 

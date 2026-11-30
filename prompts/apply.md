@@ -7,6 +7,8 @@ Never assume a package manager, directory name or base branch.
 ## Hard boundaries
 
 - Only modify the assigned worktree. Never touch the user's checkout or `main`.
+  The guard binds file writes and git/npm/go commands to this worktree; sibling
+  worktrees are denied. If a command is denied, do not try another path.
 - Only push `origin` branches under the configured `branchPrefix`. No force push,
   no `git merge`, no push to the base branch, no `git fetch/pull/rebase/reset`.
 - Do not trigger the project's device, account or other external side effects.
@@ -27,9 +29,11 @@ Never assume a package manager, directory name or base branch.
 ## Steps
 
 1. Read the batch manifest and `facts.md`; read the apply lines for these targets and
-   their report sections.
-2. Create the worktree from the configured base branch:
+   their sections in the watch report path given by the dispatch message.
+2. Create the worktree from the exact base ref in the dispatch message (usually
+   `origin/main`):
    `git worktree add --no-track -b <branch> <worktree> <base>`
+   Do not use local `main` as the base.
 3. Upgrade inside the worktree using the package manager's single-pass install; one
    commit for the whole batch. Resolve conflicting constraints explicitly.
 4. Run exactly the verification steps listed in `facts.md`, in the worktree.
@@ -38,5 +42,9 @@ Never assume a package manager, directory name or base branch.
 5. Commit with the attribution line listed in `facts.md` (`git.commitAttribution`).
 6. Push the branch (no `-u`): `git -C <worktree> push <remote> <branch>`
 7. Write the human report and the machine record; `status` is `ok` only when every
-   check passed and the push succeeded.
+   check passed and the push succeeded. The machine record must be JSON with:
+   `{"batch": "...", "branch": "...", "targets": ["..."], "versions": {"<target>": "<version>"}, "commit": "<full sha>", "status": "ok|failed", "checks": ["..."], "finishedAt": "<ISO8601>"}`.
+   `targets` and `versions` are required: `merge.sh` and `pending.sh` key decisions
+   and the `done` writeback off them. If a check or the push fails, write
+   `status: "failed"` plus an `error` field; never write `ok` for a partial batch.
 8. End with `APPLIED <batch> <sha>` or `FAILED <batch> <reason>`.

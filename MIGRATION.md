@@ -45,4 +45,10 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
   - [x] local dashboard (`uw dashboard`, 127.0.0.1:8790) and managed web-page sources (fetch/selector/diff/keyword, SSRF guards); added 2026-11-27.
   - [x] hardcode cleanup: git remote/base/branchPrefix come from the profile in every shell script; PATH uses `$HOME`; guard test env comes from `packageManagers.npm.testEnv`; sandbox sensitive paths render from the profile; renderer validates labels/scripts/I/O paths; core prompts, notifications, facts and tests are project-neutral (self-contained fixture).
 
-The live system is still the in-project copy. Nothing in launchd or the live runtime has been changed.
+## Current state (2026-11-28)
+
+Cutover completed 2026-11-27 22:13 +0800. The live profile `la-pluma` now runs from this
+standalone repo with runtime `~/.local/state/upstream-watch/la-pluma`; the five
+`com.mps233.upstream-watch.la-pluma.*` launchd jobs are loaded. The old in-project copy and
+`.agents/upstream-watch` were removed. Phase 7 acceptance runs 2026-11-28 → 2026-12-04;
+the first live daily under the new scheduler is 2026-11-28 09:07.

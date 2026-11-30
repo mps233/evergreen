@@ -19,8 +19,9 @@ directory, targets, groups and verify commands come from the dispatch message an
 
 ## Steps
 
-1. Read `facts.md`, `watchlist.md`, `state.json`, `decisions.md` and the count of
-   this round's targets.
+1. Read `facts.md`, `state.json`, `decisions.md` and the target list from this
+   round's dispatch message. Do not treat a project-root `watchlist.md` as
+   authoritative; target keys come from the profile's targets.
 2. For each target get the upstream version using the ecosystem's read-only query
    (npm registry for npm packages, Go proxy for modules, GitHub releases/compare for
    repositories). Never infer an npm version from a git tag.

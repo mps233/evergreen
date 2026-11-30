@@ -3,6 +3,7 @@
 const os = require('os');
 const { spawnSync } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 const { makeFixture, cleanup } = require('./fixture.js');
 
 const TOOL = path.resolve(__dirname, '..');
@@ -13,6 +14,13 @@ const RT = fixture.runtime;
 const WTs = RT + '/worktrees';
 const WT = WTs + '/selftest-wt';
 const PREFIX = RT + '/generated/sandbox/sandbox-prefix.sh';
+const SLOT = RT + '/apply-slots/frontend.json';
+fs.writeFileSync(SLOT, JSON.stringify({
+  worktree: WT,
+  branch: 'upstream-watch/selftest-1',
+  batch: 'frontend',
+  stamp: '20260101-000000',
+}));
 
 const cases = [
   ['apply', 'Bash', { command: `git -C ${WTs}/other-wt add -A` }, 'sibling worktree git -C', 'deny'],
@@ -27,6 +35,10 @@ const cases = [
   ['apply', 'Bash', { command: `git -C ${WT} add -A` }, 'own worktree add (allow)', 'allow'],
   ['apply', 'Bash', { command: `npm ci --prefix ${WT}/client --cache ${WT}/.npm-cache --ignore-scripts` }, 'own npm ci (allow)', 'allow'],
   ['apply', 'Bash', { command: `go -C ${WT}/go test ./...` }, 'own go test (allow)', 'allow'],
+  ['apply', 'Write', { file_path: WTs + '/other-wt/client/package.json', content: 'x' }, 'sibling worktree write', 'deny'],
+  ['apply', 'Write', { file_path: WT + '/secret.key', content: 'x' }, 'sensitive worktree write', 'deny'],
+  ['apply', 'Write', { file_path: RT + '/reports/apply-frontend-20260101-000000.json', content: '{}' }, 'own apply record', 'allow'],
+  ['apply', 'Bash', { command: `git -C ${WT} push origin upstream-watch/other` }, 'sibling branch push', 'deny'],
 ];
 
 let failed = 0;
@@ -37,6 +49,8 @@ for (const [kind, tool, input, label, want] of cases) {
   if (kind === 'apply') {
     env.CLAUDE_CODE_SHELL_PREFIX = PREFIX;
     env.UW_APPLY_WORKTREE = WT;
+    env.UW_APPLY_SLOT = 'frontend';
+    env.UW_APPLY_BRANCH = 'upstream-watch/selftest-1';
   }
   const guard = kind === 'apply' ? 'apply-guard.cjs' : 'guard.cjs';
   const out = spawnSync('node', [path.join(TOOL, 'hooks', guard)], {

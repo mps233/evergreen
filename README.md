@@ -30,7 +30,7 @@ bin/uw -p la-pluma doctor          # profile、工具链、沙箱检查
 - 网页源：添加、启用/停用、立即检查、查看变化报告、删除。
 - 运行：最近运行状态与实施记录。
 - 报告：浏览 `reports/` 下的 Markdown。
-- POST 接口要求同源 `Origin` 和 `X-UW-Dashboard: 1`，没有 CORS。
+- POST 接口要求 `X-UW-Dashboard: 1`；带 `Origin` 时必须是同源，没有 CORS。
 
 ## 网页监控
 
@@ -47,7 +47,7 @@ bin/uw -p la-pluma web remove --slug prts
 - `mode=change`：正文变化即报告。
 - `mode=keyword`：关键词出现/消失时报告，需要 `keyword`。
 - `selector` 支持 `tag`、`.class`、`#id` 及其组合；不支持空格后代、属性和伪类。留空表示整页。
-- 只抓取 `http(s)` 公网地址；拒绝私有/回环/链路本地地址，限制 5 次重定向和 2MB 响应。
+- 只抓取 `http(s)` 公网地址；拒绝私有/回环/链路本地/CGNAT 等非全局地址，限制 5 次重定向和 2MB 响应。
 - 抓取是服务端行为，不是浏览器；需要登录、JS 渲染或验证码的页面不支持。
 - `modules.web.enabled` 控制 daily 是否自动检查；面板的“立即检查”不受该开关限制。
 
@@ -56,10 +56,14 @@ bin/uw -p la-pluma web remove --slug prts
 ```bash
 bin/uw -p la-pluma status
 bin/uw -p la-pluma pending
-bin/uw -p la-pluma run watch        # 单轮巡检（也可以从面板触发）
+bin/watch.sh                        # 单轮巡检（也可以从面板触发）
+bin/daily.sh                        # 完整日流水线：巡检 → 分类 → 实施 → 合并 → 网页/GC/告警
 bin/uw -p la-pluma render           # 重新生成 sandbox/settings/launchd
 bin/uw -p la-pluma launchd install  # 安装/更新 launchd 任务
 ```
+
+直接运行 `bin/watch.sh` / `bin/daily.sh` 时，用 `UPSTREAM_WATCH_PROJECT=<slug>` 选择 profile；
+`bin/uw -p` 只对它自己分发的子命令生效。
 
 面板里的“立即巡检”会启动完整 watch，产生 agent 费用；会先弹出确认。
 
@@ -79,12 +83,15 @@ profile 字段：
 
 示例：`profiles/examples/la-pluma.json`；schema：`schema/project.schema.json`。
 
+仓库根的 `targets.json`、`groups.json`、`visual-hold.json`、`prompt.md`、`watchlist.md` 是迁移前遗留，
+不参与运行时；targets/groups/visual-hold 每次由 profile 重新生成到 runtime，prompt 固定使用 `prompts/*.md`。
+
 ## 安全边界
 
-- 巡检 agent 只读；实施 agent 只在自己的 worktree 内写，推送限定 `branchPrefix`。
-- 所有代码执行走 Seatbelt 沙箱；apply 缺失 `UW_APPLY_WORKTREE` 或 sandbox 前缀时 fail closed。
+- 巡检 agent 只读；实施 agent 的写操作绑定到本轮 `apply-slots/` 声明的 worktree，推送限定 `branchPrefix`。
+- apply 的 Bash 与 merge/rollback 的验证走 Seatbelt 沙箱；watch/activity/research 的 Bash 由 PreToolUse guard 约束，不套 OS 沙箱。
 - 守卫回归：`node hooks/selftest.cjs`、`node tests/containment-probe.js`
-- 操作脚本：`bash bin/selftest.sh`；沙箱：`bash bin/sandbox-selftest.sh`
+- 操作脚本：`bash bin/selftest.sh`、`bash bin/script-selftest.sh`；沙箱：`bash bin/sandbox-selftest.sh`
 - 面板/网页：`python3 -m unittest tests.test_web_dashboard -v`
 
 ## 迁移状态

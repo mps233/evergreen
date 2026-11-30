@@ -1,5 +1,7 @@
 # 上游监控清单
 
+> **历史文件（2026-11-27 迁移前）**：当前 target/版本以 profile 的 `targets` 与 runtime 的 `state.json` 为准；本文件的 key 和版本可能已过期。
+
 每日巡检的对象。`installed` 尽量写**实际安装/锁定**的版本，不是 `package.json` 的范围。
 
 ## 高价值（优先）
