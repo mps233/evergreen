@@ -33,6 +33,22 @@ DRY_RUN=0
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 run() { if [[ $DRY_RUN -eq 1 ]]; then printf '  $ %s\n' "$*"; else "$@"; fi; }
 
+# Fail closed on an unreadable state file instead of treating it as "disabled".
+require_state() {
+  if [[ ! -f "$STATE" ]]; then
+    log "ERROR: state.json 不存在：$STATE"
+    return 1
+  fi
+  if ! jq -e . "$STATE" >/dev/null 2>&1; then
+    log "ERROR: state.json 无法解析：$STATE"
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 状态文件损坏" \
+      --body "state.json 无法解析，流水线已停止；请检查 $STATE" --sound request || true
+    return 1
+  fi
+  return 0
+}
+
+
 # Module gate: a disabled profile module must not run even when invoked manually.
 if [[ "$(uw_cfg 'if .modules.apply.enabled == null then true else .modules.apply.enabled end')" != "true" ]]; then
   log "profile 中 modules.apply.enabled=false，退出"
@@ -42,6 +58,7 @@ fi
 
 mkdir -p "$LOG_DIR" "$WATCH_DIR/worktrees" "$WATCH_DIR/reports"
 
+require_state || exit 1
 [[ "$(jq -r '.enabled' "$STATE")" == "true" ]] || { log "已停用，退出"; exit 0; }
 if [[ "$(jq -r '.autoApply // false' "$STATE")" != "true" ]]; then
   [[ $DRY_RUN -eq 1 ]] && log "注意：autoApply=false，正式运行会跳过实施" || { log "autoApply=false，退出（只巡检不改代码）"; exit 0; }
@@ -373,7 +390,12 @@ else
 fi
 
 BRANCHES="$(git -C "$ROOT" branch --list "$BRANCH_PREFIX*" --format='%(refname:short)' | tr '\n' ' ')"
-bash "$UW_TOOL_ROOT/bin/notify.sh" "上游升级已完成 $TODAY" \
-  --body "分支：${BRANCHES:-无}" --sound request || true
+if [[ "$APPLY_STATUS" == "ok" ]]; then
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游升级已完成 $TODAY" \
+    --body "分支：${BRANCHES:-无}" --sound request || true
+else
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游升级未完成（${APPLY_STATUS}）$TODAY" \
+    --body "未产出 ok 记录的批次导致状态为 ${APPLY_STATUS}；分支：${BRANCHES:-无}" --sound request || true
+fi
 
 log "=== done ==="

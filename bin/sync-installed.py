@@ -201,7 +201,13 @@ def main() -> None:
             entry["installed"] = version
 
     if changes:
-        STATE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        # Atomic replace: a truncated state.json silently stops the whole pipeline.
+        tmp = STATE.with_suffix(".json.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, STATE)
         print("installed 已同步：" + "; ".join(changes))
     else:
         print("installed 已是最新")

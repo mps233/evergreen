@@ -113,8 +113,10 @@ ${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 状态：${STATE}
 - 先读完整 prompts/activity.md，再执行；只读，只写活动报告/状态；不运行设备/账号副作用、不改代码。
 "
+RUN_STATUS=ok
 if ! herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 1800000 >>"$LOG" 2>&1; then
   log "活动监测 agent 结束但状态非 done"
+  RUN_STATUS=partial
 fi
 
 if [[ ! -f "$REPORT" ]]; then
@@ -129,11 +131,20 @@ if [[ -n "${REPORT:-}" && -f "$REPORT" ]]; then
     --body "需要适配 ${NEED:-0} 条；报告已生成" --sound request || true
 else
   log "未生成活动报告"
+  RUN_STATUS=failed
   bash "$UW_TOOL_ROOT/bin/notify.sh" "活动监测未生成报告" --body "查看 $TAB_LABEL" --sound request || true
 fi
 
-jq --arg ts "$STAMP" --arg report "${REPORT:-}" --arg status "ok" \
+jq --arg ts "$STAMP" --arg report "${REPORT:-}" --arg status "$RUN_STATUS" \
   '.lastRun = {at: $ts, status: $status, report: $report}' \
-  "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+  "$STATE" > "$STATE.tmp"
+if ! jq -e . "$STATE.tmp" >/dev/null 2>&1; then
+  log "ERROR: state.json 序列化失败，保留原文件"; rm -f "$STATE.tmp"
+elif ! mv "$STATE.tmp" "$STATE"; then
+  log "ERROR: state.json 替换失败"; rm -f "$STATE.tmp"
+fi
+if [[ "$RUN_STATUS" != "ok" ]]; then
+  log "活动监测结束：status=$RUN_STATUS"
+fi
 
 log "=== done ==="

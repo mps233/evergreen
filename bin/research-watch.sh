@@ -119,8 +119,10 @@ ${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 状态：${STATE}
 - 先读完整 prompts/research.md，再执行；只读，只写研究报告/状态；不安装、不改代码。
 "
+RUN_STATUS=ok
 if ! herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 1800000 >>"$LOG" 2>&1; then
   log "研究 agent 结束但状态非 done"
+  RUN_STATUS=partial
 fi
 
 if [[ ! -f "$REPORT" ]]; then
@@ -135,11 +137,28 @@ if [[ -n "${REPORT:-}" && -f "$REPORT" ]]; then
     --body "焦点 ${FOCUS}；提案 ${PROPOSALS:-0} 条" --sound request || true
 else
   log "未生成研究报告"
+  RUN_STATUS=failed
   bash "$UW_TOOL_ROOT/bin/notify.sh" "技术研究未生成报告" --body "查看 $TAB_LABEL" --sound request || true
 fi
 
-jq --arg ts "$STAMP" --arg report "${REPORT:-}" --arg focus "$FOCUS" --argjson next "$NEXT_INDEX" \
-  '.lastRun = {at: $ts, status: "ok", focus: $focus, report: $report} | .focusIndex = $next' \
-  "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+# Only advance the focus rotation when the round actually produced a report.
+if [[ "$RUN_STATUS" == "ok" ]]; then
+  jq --arg ts "$STAMP" --arg report "${REPORT:-}" --arg focus "$FOCUS" --arg status "$RUN_STATUS" \
+    --argjson next "$NEXT_INDEX" \
+    '.lastRun = {at: $ts, status: $status, focus: $focus, report: $report} | .focusIndex = $next' \
+    "$STATE" > "$STATE.tmp"
+else
+  jq --arg ts "$STAMP" --arg report "${REPORT:-}" --arg focus "$FOCUS" --arg status "$RUN_STATUS" \
+    '.lastRun = {at: $ts, status: $status, focus: $focus, report: $report}' \
+    "$STATE" > "$STATE.tmp"
+fi
+if ! jq -e . "$STATE.tmp" >/dev/null 2>&1; then
+  log "ERROR: state.json 序列化失败，保留原文件"; rm -f "$STATE.tmp"
+elif ! mv "$STATE.tmp" "$STATE"; then
+  log "ERROR: state.json 替换失败"; rm -f "$STATE.tmp"
+fi
+if [[ "$RUN_STATUS" != "ok" ]]; then
+  log "研究结束：status=${RUN_STATUS}（焦点未推进）"
+fi
 
 log "=== done ==="

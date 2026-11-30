@@ -35,10 +35,29 @@ NO_PUSH=0
 [[ "${1:-}" == "--no-push" ]] && NO_PUSH=1
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 
+# Fail closed on an unreadable state file instead of treating it as "disabled".
+require_state() {
+  if [[ ! -f "$STATE" ]]; then
+    log "ERROR: state.json 不存在：$STATE"
+    return 1
+  fi
+  if ! jq -e . "$STATE" >/dev/null 2>&1; then
+    log "ERROR: state.json 无法解析：$STATE"
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 状态文件损坏" \
+      --body "state.json 无法解析，流水线已停止；请检查 $STATE" --sound request || true
+    return 1
+  fi
+  return 0
+}
+
+
 
 mkdir -p "$LOG_DIR"
 
-if [[ "$(jq -r '.enabled // false' "$STATE")" != "true" && $DRY_RUN -eq 0 ]]; then
+if [[ $DRY_RUN -eq 0 ]]; then
+  require_state || exit 1
+fi
+if [[ "$(jq -r '.enabled // false' "$STATE" 2>/dev/null)" != "true" && $DRY_RUN -eq 0 ]]; then
   log "已停用，退出"
   exit 0
 fi
@@ -285,8 +304,13 @@ for b in "${CANDIDATES[@]}"; do
     git -C "$MERGE_WT" merge --abort >>"$LOG" 2>&1 || true
     CONFLICTED+=("$b")
     log "WARN: 合并 $b 冲突，跳过（不阻断其它分支）"
-    jq --arg ts "$STAMP" '.status="conflict" | .conflictAt=$ts' "$f" > "$f.tmp" 2>/dev/null \
-      && mv "$f.tmp" "$f" 2>/dev/null || true
+    if jq --arg ts "$STAMP" '.status="conflict" | .conflictAt=$ts' "$f" > "$f.tmp" 2>/dev/null; then
+      chmod 600 "$f.tmp"
+      mv "$f.tmp" "$f" 2>/dev/null || { log "WARN: 无法写入冲突标记 $f"; rm -f "$f.tmp"; }
+    else
+      log "WARN: 无法生成冲突标记 ${f}（jq 失败），记录仍为原状态"
+      rm -f "$f.tmp"
+    fi
   fi
 done
 
@@ -315,12 +339,23 @@ fi
 
 # 危险路径检查
 FILES="$(git -C "$MERGE_WT" diff --name-only "$BASE_REF"...HEAD)"
-if PROTECTED_HITS="$(printf '%s\n' "$FILES" | python3 "$UW_TOOL_ROOT/bin/check-protected-paths.py" "$UW_PROFILE_JSON")"; then
-  log "ERROR: 改动包含受保护路径，拒绝合并"
-  printf '%s\n' "$PROTECTED_HITS" | tee -a "$LOG"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并被拒绝 ${TODAY}" --body "改动包含受保护路径" --sound request || true
-  exit 1
-fi
+PROTECTED_HITS="$(printf '%s\n' "$FILES" | python3 "$UW_TOOL_ROOT/bin/check-protected-paths.py" "$UW_PROFILE_JSON")"
+PROTECTED_RC=$?
+case "$PROTECTED_RC" in
+  0)
+    log "ERROR: 改动包含受保护路径，拒绝合并"
+    printf '%s\n' "$PROTECTED_HITS" | tee -a "$LOG"
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并被拒绝 ${TODAY}" --body "改动包含受保护路径" --sound request || true
+    exit 1
+    ;;
+  1) : ;;
+  *)
+    log "ERROR: 受保护路径检查失败（rc=${PROTECTED_RC}），fail closed"
+    printf '%s\n' "$PROTECTED_HITS" | tee -a "$LOG"
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并被阻断 ${TODAY}" --body "受保护路径检查失败，未推送" --sound request || true
+    exit 1
+    ;;
+esac
 
 # 在 merge worktree 里跑完整验证。代码执行统一走 sandbox-run；
 # sandbox 不可用则整轮失败，绝不回退到宿主机直接跑 npm/go。
@@ -390,7 +425,8 @@ if [[ "$DOCKER_ENABLED" == "true" ]]; then
       FAILED=1
     fi
   else
-    log "  · 跳过 docker：docker 不可用"
+    log "  ❌ docker：verify.docker 已启用但 docker 不可用"
+    FAILED=1
   fi
 else
   log "  · 跳过 docker：profile 未启用 verify.docker"
@@ -437,8 +473,16 @@ mark_decisions_done "${MERGED[@]}" "${ALREADY_MERGED[@]}"
 
 # state.json 可能被并发的巡检/触发流程改写；写入失败不阻断本轮的
 # 已推送事实，只记录一次日志，避免 daily 把 merge 当失败再重试。
+MERGE_STATUS="pushed"
+SKIPPED_PARTS=()
+(( ${#CONFLICTED[@]} > 0 )) && SKIPPED_PARTS+=("冲突 ${#CONFLICTED[@]}")
+(( ${#HELD[@]} > 0 )) && SKIPPED_PARTS+=("待视觉确认 ${#HELD[@]}")
+(( ${#SKIPPED_PARTS[@]} > 0 )) && MERGE_STATUS="pushed_with_skips"
+MERGE_SKIPPED="$(IFS=';'; echo "${SKIPPED_PARTS[*]:-}")"
+
 if jq --arg ts "$STAMP" --arg b "${MERGED[*]}" --arg sha "$NEW_SHA" \
-  '.lastMergeRun = {at: $ts, status: "pushed", branches: $b, mainSha: $sha}' \
+  --arg status "$MERGE_STATUS" --arg skipped "$MERGE_SKIPPED" \
+  '.lastMergeRun = {at: $ts, status: $status, branches: $b, mainSha: $sha, skipped: $skipped}' \
   "$STATE" > "$STATE.tmp" 2>>"$LOG" && mv "$STATE.tmp" "$STATE" 2>>"$LOG"; then
   :
 else
@@ -449,6 +493,9 @@ fi
 MERGE_BODY="${#MERGED[@]} 个分支已合并并推送：${MERGED[*]}"
 if [[ ${#HELD[@]} -gt 0 ]]; then
   MERGE_BODY="${MERGE_BODY}；等待视觉确认：${HELD[*]}"
+fi
+if [[ "$MERGE_STATUS" == "pushed_with_skips" ]]; then
+  MERGE_BODY="${MERGE_BODY}；未合并：${MERGE_SKIPPED}"
 fi
 bash "$UW_TOOL_ROOT/bin/notify.sh" "上游已合并到 $BASE ${TODAY}" \
   --body "$MERGE_BODY" --sound request || true

@@ -29,13 +29,19 @@ export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/go
 mkdir -p "$LOG_DIR"
 echo "[$(date +%H:%M:%S)] daily start" | tee -a "$LOG"
 
+FAILED_STEPS=()
 step() {
   local name="$1"; shift
-  if ! bash "$@" >>"$LOG" 2>&1; then
-    echo "[$(date +%H:%M:%S)] ${name} 失败，3 秒后重试" | tee -a "$LOG"
+  local rc=0
+  bash "$@" >>"$LOG" 2>&1 || rc=$?
+  if (( rc != 0 )); then
+    echo "[$(date +%H:%M:%S)] ${name} 失败（rc=${rc}），3 秒后重试" | tee -a "$LOG"
     sleep 3
-    if ! bash "$@" >>"$LOG" 2>&1; then
-      echo "[$(date +%H:%M:%S)] ${name} 重试仍失败，继续下一步" | tee -a "$LOG"
+    rc=0
+    bash "$@" >>"$LOG" 2>&1 || rc=$?
+    if (( rc != 0 )); then
+      echo "[$(date +%H:%M:%S)] ${name} 重试仍失败（rc=${rc}），继续下一步" | tee -a "$LOG"
+      FAILED_STEPS+=("$name(rc=$rc)")
     fi
   fi
 }
@@ -93,8 +99,32 @@ step 网页 "$UW_TOOL_ROOT/bin/web-watch.sh"
 
 # 空间回收与状态告警：两者都幂等/去重，失败不影响主流水线。
 bash "$UW_TOOL_ROOT/bin/gc.sh" --apply --days 1 >>"$LOG" 2>&1 \
-  || echo "[$(date +%H:%M:%S)] gc 失败（继续）" | tee -a "$LOG"
-bash "$UW_TOOL_ROOT/bin/status-watch.sh" >>"$LOG" 2>&1 \
-  || echo "[$(date +%H:%M:%S)] status-watch 失败（继续）" | tee -a "$LOG"
+  || { echo "[$(date +%H:%M:%S)] gc 失败（继续）" | tee -a "$LOG"; FAILED_STEPS+=(gc); }
 
+# Final status check runs after the summary so it sees this round's result.
+DAILY_STATUS=ok
+if (( ${#FAILED_STEPS[@]} > 0 )); then
+  DAILY_STATUS=failed
+fi
+jq --arg ts "$(date +%Y-%m-%dT%H:%M:%S%z)" --arg status "$DAILY_STATUS" \
+   --arg failed "$(IFS=' '; echo "${FAILED_STEPS[*]:-}")" \
+  '.lastDailyRun = {at: $ts, status: $status, failedSteps: $failed}' \
+  "$STATE" > "$STATE.tmp"
+if ! jq -e . "$STATE.tmp" >/dev/null 2>&1; then
+  echo "[$(date +%H:%M:%S)] state.json 写入失败" | tee -a "$LOG"; rm -f "$STATE.tmp"
+elif ! mv "$STATE.tmp" "$STATE"; then
+  echo "[$(date +%H:%M:%S)] state.json 替换失败" | tee -a "$LOG"; rm -f "$STATE.tmp"
+fi
+
+if [[ "$DAILY_STATUS" != "ok" ]]; then
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "上游日常流水线未完成 ${TODAY}" \
+    --body "失败步骤：${FAILED_STEPS[*]}" --sound request || true
+  echo "[$(date +%H:%M:%S)] daily done with failures: ${FAILED_STEPS[*]}" | tee -a "$LOG"
+  bash "$UW_TOOL_ROOT/bin/status-watch.sh" >>"$LOG" 2>&1 \
+    || echo "[$(date +%H:%M:%S)] status-watch 失败" | tee -a "$LOG"
+  exit 1
+fi
+
+bash "$UW_TOOL_ROOT/bin/status-watch.sh" >>"$LOG" 2>&1 \
+  || echo "[$(date +%H:%M:%S)] status-watch 失败" | tee -a "$LOG"
 echo "[$(date +%H:%M:%S)] daily done" | tee -a "$LOG"

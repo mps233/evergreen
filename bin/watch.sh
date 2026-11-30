@@ -39,8 +39,25 @@ done
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 
+# Fail closed on an unreadable state file instead of treating it as "disabled".
+require_state() {
+  if [[ ! -f "$STATE" ]]; then
+    log "ERROR: state.json 不存在：$STATE"
+    return 1
+  fi
+  if ! jq -e . "$STATE" >/dev/null 2>&1; then
+    log "ERROR: state.json 无法解析：$STATE"
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 状态文件损坏" \
+      --body "state.json 无法解析，流水线已停止；请检查 $STATE" --sound request || true
+    return 1
+  fi
+  return 0
+}
+
+
 mkdir -p "$LOG_DIR" "$WATCH_DIR/reports" "$WATCH_DIR/partials"
 
+require_state || exit 1
 if [[ "$(jq -r '.enabled' "$STATE")" != "true" ]]; then
   log "state.json 里 enabled=false，退出"
   exit 0
@@ -302,7 +319,14 @@ REPORT="$WATCH_DIR/reports/$TODAY.md"
 jq --arg ts "$STAMP" --arg tab "$TAB_ID" --arg report "$TODAY.md" --arg status "$WATCH_STATUS" \
   --argjson groupsOk "$(( ${#GROUP_IDS[@]} - BAD_GROUPS ))" --argjson groupsTotal "${#GROUP_IDS[@]}" \
   '.lastRun = {startedAt: $ts, status: $status, tab: $tab, report: $report, groupsOk: $groupsOk, groupsTotal: $groupsTotal}' \
-  "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+  "$STATE" > "$STATE.tmp"
+if ! jq -e . "$STATE.tmp" >/dev/null 2>&1; then
+  log "ERROR: state.json 序列化失败，保留原文件"
+  rm -f "$STATE.tmp"
+elif ! mv "$STATE.tmp" "$STATE"; then
+  log "ERROR: state.json 替换失败"
+  rm -f "$STATE.tmp"
+fi
 
 NEED=$(grep -cE '^### .*\| apply \|' "$REPORT" || true)
 REVIEW=$(grep -cE '^### .*\| review \|' "$REPORT" || true)

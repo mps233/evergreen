@@ -304,5 +304,86 @@ else
   bad 'rollback.sh did not create the rollback worktree'
 fi
 
+# --- multibyte variable adjacency (the bug that broke apply for 3 days) ------
+# A bare $VAR immediately followed by a non-ASCII byte is parsed as part of the
+# name and explodes under set -u. Scan every shell file in the repo.
+MB_HITS="$(python3 - "$TOOL_ROOT" <<'PYEOF'
+import re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+pat = re.compile(r'(?<!\$)\$([A-Za-z_][A-Za-z0-9_]*)(?=[^\x00-\x7f])')
+hits = []
+for p in sorted(list((root / "bin").rglob("*.sh")) + list((root / "hooks").rglob("*.sh"))):
+    for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        m = pat.search(line)
+        if m:
+            hits.append(f"{p.relative_to(root)}:{i}: ${m.group(1)}")
+print("\n".join(hits))
+PYEOF
+)"
+if [[ -z "$MB_HITS" ]]; then
+  pass
+else
+  bad "multibyte variable adjacency: $MB_HITS"
+fi
+
+# --- fail-closed behaviour --------------------------------------------------
+# Corrupt state.json must stop watch/apply/merge instead of looking "disabled".
+CS_ROOT="$TMP/corrupt-state"
+make_repo "$CS_ROOT"
+mkdir -p "$CS_ROOT/runtime/reports" "$CS_ROOT/runtime/logs" "$CS_ROOT/runtime/locks"
+printf '{"enabled":tr' > "$CS_ROOT/runtime/state.json"
+write_profile "$CS_ROOT/project.json" corrupt "$CS_ROOT/project" "$CS_ROOT/runtime"
+for entry in watch apply merge; do
+  if env UPSTREAM_WATCH_PROFILE="$CS_ROOT/project.json" bash "$TOOL_ROOT/bin/$entry.sh" \
+      >"$TMP/corrupt-$entry.out" 2>&1; then
+    bad "$entry.sh exited 0 on corrupt state.json"
+  else
+    pass
+  fi
+  has "$entry.sh reports the parse failure" "$TMP/corrupt-$entry.out" 'state.json 无法解析'
+done
+
+# Protected-path checker must be fail-closed: 0 hit, 1 clean, other = error.
+PP="$(mktemp -d "$TMP/pp.XXXXXX")"
+printf '{"git":{"protectedPaths":[]}}' > "$PP/project.json"
+printf '.github/workflows/ci.yml\n' | python3 "$TOOL_ROOT/bin/check-protected-paths.py" "$PP/project.json" >/dev/null 2>&1
+[[ $? -eq 0 ]] && pass || bad 'protected path hit not reported as rc=0'
+printf 'client/package.json\n' | python3 "$TOOL_ROOT/bin/check-protected-paths.py" "$PP/project.json" >/dev/null 2>&1
+[[ $? -eq 1 ]] && pass || bad 'clean diff not reported as rc=1'
+printf 'client/package.json\n' | python3 "$TOOL_ROOT/bin/check-protected-paths.py" "$PP/missing.json" >/dev/null 2>&1
+[[ $? -eq 3 ]] && pass || bad 'checker error not reported as rc=3'
+
+# Web watcher must return nonzero when the checker cannot produce JSON.
+WW_ROOT="$TMP/web-fail"
+mkdir -p "$WW_ROOT/runtime/logs" "$WW_ROOT/runtime/reports"
+cp "$CS_ROOT/project.json" "$WW_ROOT/project.json"
+python3 - "$WW_ROOT/project.json" "$WW_ROOT" <<'PYEOF'
+import json, sys
+path, root = sys.argv[1], sys.argv[2]
+d = json.load(open(path))
+d["modules"] = {"web": {"enabled": True}}
+json.dump(d, open(path, "w"))
+PYEOF
+mkdir -p "$WW_ROOT/fakebin"
+printf '#!/bin/sh\necho "web-watch.py: simulated crash" >&2\nexit 9\n' > "$WW_ROOT/fakebin/python3"
+chmod +x "$WW_ROOT/fakebin/python3"
+if env UPSTREAM_WATCH_PROFILE="$WW_ROOT/project.json" PATH="$WW_ROOT/fakebin:$PATH" \
+   bash "$TOOL_ROOT/bin/web-watch.sh" >"$TMP/web-fail.out" 2>&1; then
+  bad 'web-watch.sh exited 0 without a valid checker result'
+else
+  pass
+fi
+
+# Alert digest must not change just because time passed.
+SW_ROOT="$TMP/status-watch"
+mkdir -p "$SW_ROOT/runtime/logs" "$SW_ROOT/runtime/reports"
+cp "$CS_ROOT/project.json" "$SW_ROOT/project.json"
+printf '{"enabled":true,"autoApply":false,"autoMergeToMain":false,"targets":{}}\n' > "$SW_ROOT/runtime/state.json"
+: > "$SW_ROOT/runtime/decisions.md"
+dg() { env UPSTREAM_WATCH_PROFILE="$SW_ROOT/project.json" bash "$TOOL_ROOT/bin/status-watch.sh" --dry-run 2>&1 | sed -n 's/^digest: //p'; }
+D1="$(dg)"; D2="$(dg)"
+[[ -n "$D1" && "$D1" == "$D2" ]] && pass || bad "status-watch digest is unstable ($D1 vs $D2)"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 exit $((FAIL > 0 ? 1 : 0))

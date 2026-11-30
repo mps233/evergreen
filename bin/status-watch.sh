@@ -120,16 +120,25 @@ if (( ALERT )); then
   if (( SHOULD_NOTIFY )); then
     BODY="待决定 ${REVIEW}，待实施 ${APPLY}，待合并 ${MERGE}"
     [[ -n "$REASONS" ]] && BODY="${BODY}；$REASONS"
-    bash "$DIR/notify.sh" "$TITLE" --body "$BODY" --sound request || true
-    log "发送告警 ${LABEL}：review=$REVIEW apply=$APPLY merge=$MERGE"
-    NOTIFIED_AT="$NOW"
+    if bash "$DIR/notify.sh" "$TITLE" --body "$BODY" --sound request >>"$LOG" 2>&1; then
+      log "发送告警 ${LABEL}：review=$REVIEW apply=$APPLY merge=$MERGE"
+      NOTIFIED_AT="$NOW"
+      NOTIFY_OK=1
+    else
+      log "WARN: 告警发送失败（${LABEL}），保持 alerted=false 以便重试"
+      NOTIFIED_AT="$PREV_NOTIFIED"
+      NOTIFY_OK=0
+    fi
   else
     log "状态未变化，跳过通知（${LABEL}）"
     NOTIFIED_AT="$PREV_NOTIFIED"
   fi
   jq -n --arg d "$DIGEST" --arg s "$LABEL" --argjson n "$NOTIFIED_AT" \
-    '{lastDigest:$d,lastStatus:$s,alerted:true,notifiedAt:$n}' > "$ALERT_STATE.tmp" \
-    && mv "$ALERT_STATE.tmp" "$ALERT_STATE"
+    --argjson ok "${NOTIFY_OK:-1}" \
+    '{lastDigest:$d,lastStatus:$s,alerted:($ok==1),notifiedAt:$n}' > "$ALERT_STATE.tmp"
+  if mv "$ALERT_STATE.tmp" "$ALERT_STATE"; then :; else
+    log "WARN: 无法写入 $ALERT_STATE"; rm -f "$ALERT_STATE.tmp"
+  fi
 else
   if [[ "$PREV_ALERTED" == "true" ]]; then
     bash "$DIR/notify.sh" "$TITLE_PREFIX 已恢复" --body "status.sh 当前为 OK" --sound none || true

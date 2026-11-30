@@ -9,7 +9,7 @@
 
 ## 硬规则（先看这 7 条）
 
-1. **Bash 里变量后面紧跟中文标点，一律写 `${VAR}`**。`$TODAY（` 会被当成变量名 `TODAY（`，报 `unbound variable`。
+1. **Bash 里变量后面紧跟中文标点，一律写 `${VAR}`**。反例 `$TODAY（`（不要照抄，故意展示错误写法）会被当成变量名 `TODAY（`，报 `unbound variable`。
 2. **新增 agent 可写目录，先改 guard 的 `writable()`，再改 prompt**。否则 agent 会静默被拒，报告写不出来。
 3. **复用 herdr pane 前先确认 `agent == null`**。不要假设 tab 的第一个 pane 是空闲 shell。
 4. **等分片报告文件出现，再合并**。不要只等进程退出，也不要只依赖 `--wait`。
@@ -34,7 +34,7 @@
 - 症状：`watch.sh: 行 34: TODAY�: 未绑定的变量`、`PARTIAL�: 未绑定的变量`。
 - 根因：中文字符属于 Bash 变量名的合法字符范围，`$TODAY（` 被解析成变量 `TODAY（`。
 - 修复：统一改成 `${TODAY}（`、`${PARTIAL}。`、`${DRY_RUN}）`。
-- 避免：脚本里所有中文标点前的变量都加大括号；用 `python3` 正则 `\$(\w+)(?=[^\x00-\x7f])` 批量排查。
+- 避免：脚本里所有中文标点前的变量都加大括号；用 `python3` 正则 `\$(\w+)(?=[^\x00-\x7f])`（只覆盖非 ASCII 后随；另一类 `$BASEsuffix` 会让变量名被拉长，同样触发 unbound variable，规范做法是一律写 `${VAR}`） 批量排查。
 - 2026-11-20 复发：`activity-watch.sh` 的 `$REPORT，` 和 `$REPORT（` 再次触发同样错误；已用同一正则修复，并顺带扫描了 `apply.sh`、`merge.sh`、`review.sh`。
 
 ### 3. dry-run 把「打印的命令」当成 JSON 解析

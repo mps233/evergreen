@@ -44,4 +44,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:  # never report "clean" on an internal error
+        print(f"check-protected-paths: {exc}", file=sys.stderr)
+        sys.exit(3)

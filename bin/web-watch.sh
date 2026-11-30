@@ -29,14 +29,20 @@ ARGS=(check --json)
 (( FORCE )) && ARGS+=(--force)
 [[ -n "$SLUG" ]] && ARGS+=(--slug "$SLUG")
 
-if ! OUT="$(python3 "$TOOL_ROOT/bin/web-watch.py" "${ARGS[@]}" 2>>"$LOG")"; then
-  log "网页巡检部分失败"
-fi
+PY_RC=0
+OUT="$(python3 "$TOOL_ROOT/bin/web-watch.py" "${ARGS[@]}" 2>>"$LOG")" || PY_RC=$?
 printf '%s\n' "$OUT" >> "$LOG"
 
-CHANGED="$(printf '%s' "$OUT" | jq -r '.changed | length' 2>/dev/null || echo 0)"
-ERRORS="$(printf '%s' "$OUT" | jq -r '.errors | length' 2>/dev/null || echo 0)"
-CHECKED="$(printf '%s' "$OUT" | jq -r '.checked | length' 2>/dev/null || echo 0)"
+if ! printf '%s' "$OUT" | jq -e . >/dev/null 2>&1; then
+  log "ERROR: 网页巡检未返回有效 JSON（python rc=${PY_RC}）"
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 网页巡检异常" \
+    --body "检查器崩溃或无输出（rc=${PY_RC}），见日志" --sound request || true
+  exit 1
+fi
+
+CHANGED="$(printf '%s' "$OUT" | jq -r '.changed | length')"
+ERRORS="$(printf '%s' "$OUT" | jq -r '.errors | length')"
+CHECKED="$(printf '%s' "$OUT" | jq -r '.checked | length')"
 log "网页巡检：checked=$CHECKED changed=$CHANGED errors=$ERRORS"
 
 if (( CHANGED > 0 )); then
@@ -48,5 +54,6 @@ if (( ERRORS > 0 )); then
   BODY="$(printf '%s' "$OUT" | jq -r '.errors[] | .name + ": " + .error' | head -3 | paste -sd '；' -)"
   bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 网页巡检失败" \
     --body "$BODY" --sound request || true
+  exit 1
 fi
 exit 0
