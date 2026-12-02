@@ -218,6 +218,17 @@ mkdir -p "$WATCH_DIR/cache/go-build" "$WATCH_DIR/cache/go-mod" "$WATCH_DIR/cache
 SLOTS_DIR="$WATCH_DIR/apply-slots"
 mkdir -p "$SLOTS_DIR"
 chmod 700 "$SLOTS_DIR" 2>/dev/null || true
+# A slot from an earlier round points the guard at a worktree that GC may have
+# removed. Drop slots whose worktree is gone so a stale pin cannot deny or
+# misdirect this round.
+for slot in "$SLOTS_DIR"/*.json; do
+  [[ -f "$slot" ]] || continue
+  slot_wt="$(jq -r '.worktree // empty' "$slot" 2>/dev/null)"
+  if [[ -z "$slot_wt" || ! -d "$slot_wt" ]]; then
+    log "清理失效 apply slot：$(basename "$slot")"
+    rm -f "$slot"
+  fi
+done
 
 # The agent creates the worktree itself; make sure the base ref it will pass to
 # `git worktree add` exists and is as fresh as we can get it.
