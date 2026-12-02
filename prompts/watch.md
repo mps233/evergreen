@@ -39,7 +39,22 @@ directory, targets, groups and verify commands come from the dispatch message an
    `reports/decisions-proposed-<date>-<group>.md` as one line each:
    `- <target-key> | <version> | review | <one-line recommendation>`
    `<target-key>` must match the key in the profile's targets, not `owner/repo`.
-7. Never write `state.json`.
+7. Never write `state.json` or `decisions.md`.
+
+   When the human answers in this chat (e.g. "liquid-glass Y", "跳过 mygo"),
+   you cannot apply it yourself — the guard forbids writing `decisions.md`.
+   Instead write one line per confirmed decision to
+   `reports/decisions-reply-<date>-<group>.md`:
+
+   ```
+   - <target-key> | <version> | <Y|N|W|M|V> | <short reason>
+   ```
+
+   `bin/consume-replies.sh` validates it against the proposals and appends the
+   real decision, which then triggers apply → merge on its own. Do not tell the
+   human to run `decide.sh` by hand unless they ask to do it themselves.
+   A reply only counts when it names a target and an action; ask for the version
+   if the proposal does not have one.
 8. End with a Chinese summary of at most 15 lines listing items that need action.
 
 ## Report format

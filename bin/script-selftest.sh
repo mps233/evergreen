@@ -332,6 +332,51 @@ else
   pass
 fi
 
+# ------------------------------------------- chat reply becomes a decision
+RP_ROOT="$TMP/replies"
+mkdir -p "$RP_ROOT/project" "$RP_ROOT/runtime/logs" "$RP_ROOT/runtime/reports/archive"
+write_profile "$RP_ROOT/project.json" selftest-reply "$RP_ROOT/project" "$RP_ROOT/runtime"
+jq '.targets = {vite: {ecosystem: "npm", package: "vite"},
+                 MaaCore: {ecosystem: "external"}}
+    | .policy.denyAutoApply = ["MaaCore"]' \
+  "$RP_ROOT/project.json" > "$RP_ROOT/project.json.tmp"
+mv "$RP_ROOT/project.json.tmp" "$RP_ROOT/project.json"
+printf '{"enabled":true,"targets":{}}\n' > "$RP_ROOT/runtime/state.json"
+: > "$RP_ROOT/runtime/decisions.md"
+printf -- '- vite | 8.4.1 | review | up\n' \
+  > "$RP_ROOT/runtime/reports/decisions-proposed-2026-12-02-frontend-ui.md"
+printf -- '- vite | 8.4.1 | Y | ok\n- letmein | 1.0.0 | Y | unknown target\n- vite | 9.9.9 | Y | not proposed\n- MaaCore | 6.23.3 | Y | pinned\n' \
+  > "$RP_ROOT/runtime/reports/decisions-reply-2026-12-02-frontend-ui.md"
+
+run_capture replies env UPSTREAM_WATCH_PROFILE="$RP_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/consume-replies.sh"
+has 'reply became an apply decision' "$RP_ROOT/runtime/decisions.md" '| vite | 8.4.1 | apply |'
+if grep -q 'letmein' "$RP_ROOT/runtime/decisions.md"; then
+  bad 'reply accepted an unknown target'
+else
+  pass
+fi
+if grep -q '9.9.9' "$RP_ROOT/runtime/decisions.md"; then
+  bad 'reply accepted an unproposed version'
+else
+  pass
+fi
+if grep -qE '\| MaaCore \| 6.23.3 \| apply' "$RP_ROOT/runtime/decisions.md"; then
+  bad 'reply auto-applied a pinned target'
+else
+  pass
+fi
+# the reply file must be archived so it cannot be replayed
+if ls "$RP_ROOT/runtime/reports/archive/"decisions-reply-* >/dev/null 2>&1; then
+  pass
+else
+  bad 'consumed reply file was not archived'
+fi
+run_capture replies-again env UPSTREAM_WATCH_PROFILE="$RP_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/consume-replies.sh"
+[[ "$(grep -c '| vite | 8.4.1 |' "$RP_ROOT/runtime/decisions.md")" == "1" ]] \
+  && pass || bad 'reply was applied twice'
+
 # ------------------------------------------------------- render stale plist
 
 RENDER_ROOT="$TMP/render"

@@ -993,7 +993,10 @@ function writable(kind, p) {
     if (rel.includes('/')) return false;
     if (rel.includes('applied') || rel.startsWith('activity-') || rel.startsWith('research-')) return false;
     return /^\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.md$/.test(rel)
-      || /^decisions-proposed-[A-Za-z0-9._-]+\.md$/.test(rel);
+      || /^decisions-proposed-[A-Za-z0-9._-]+\.md$/.test(rel)
+      // The agent cannot write decisions.md; it records the human's chat
+      // confirmation here and bin/consume-replies.sh validates and applies it.
+      || /^decisions-reply-\d{4}-\d{2}-\d{2}-[A-Za-z0-9._-]+\.md$/.test(rel);
   }
 
   if (kind === 'activity') {

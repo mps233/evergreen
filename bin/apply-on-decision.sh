@@ -43,6 +43,11 @@ for _ in {1..15}; do
   sleep 2
 done
 
+# The watch agent records chat confirmations in reports/decisions-reply-*.md.
+# Consume them before deciding whether there is anything to apply.
+bash "$UW_TOOL_ROOT/bin/consume-replies.sh" >>"$LOG" 2>&1 \
+  || log "WARN: 会话转记失败（继续）"
+
 # 没有 apply 行就退出；merge.sh 把 apply 改成 done 后也会触发这里。
 if ! grep -q '| apply |' "$DECISIONS" 2>/dev/null; then
   log "没有 apply 条目，退出"

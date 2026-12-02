@@ -48,6 +48,9 @@ step() {
 
 step 巡检 "$UW_TOOL_ROOT/bin/watch.sh"
 
+# Chat confirmations recorded by the watch agents become real decisions here.
+step 转记 "$UW_TOOL_ROOT/bin/consume-replies.sh"
+
 # 日常维护（报告里标 | apply | 的）直接进实施队列，不打扰用户。
 # autoApply=false 时只巡检：不分类、不写 decisions、不触发实施。
 if [[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]]; then
