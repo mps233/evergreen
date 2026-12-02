@@ -10,7 +10,12 @@ Never assume a package manager, directory name or base branch.
   The guard binds file writes and git/npm/go commands to this worktree; sibling
   worktrees are denied. If a command is denied, do not try another path.
 - Only push `origin` branches under the configured `branchPrefix`. No force push,
-  no `git merge`, no push to the base branch, no `git fetch/pull/rebase/reset`.
+  no `git merge`, no push to the base branch.
+- Reading upstream is allowed and expected: `git clone`/`git fetch`, `curl`,
+  `gh api`, `cat`, `find`, `diff`. Clone into the worktrees area, never over your
+  own worktree. For a vendored dependency, diff the vendored copy against the
+  upstream tree and port the real changes instead of guessing from a changelog.
+- Do not `git pull`/`rebase`/`reset` the branch you are working on.
 - Do not trigger the project's device, account or other external side effects.
   Tests use mocks or dry-run unless the profile explicitly allows otherwise.
 - Never modify protected paths. `facts.md` lists the profile's `protectedPaths` and
