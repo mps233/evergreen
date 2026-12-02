@@ -186,6 +186,54 @@ else
   pass
 fi
 
+# -------------------------------------- apply reuses an existing agent tab
+# A closed tab is gone from `herdr tab list`, but its session stays in the UI.
+# Opening a new one every round is what piled them up; an agent from an earlier
+# round still knows its tab, so reuse that instead.
+TAB_ROOT="$TMP/apply-tab"
+make_repo "$TAB_ROOT"
+write_profile "$TAB_ROOT/project.json" selftest-tab "$TAB_ROOT/project" "$TAB_ROOT/runtime"
+jq '.modules = {apply: {enabled: true}}
+    | .targets = {x: {ecosystem: "npm", package: "x"}}
+    | .herdr.workspace = "selftest"
+    | .herdr.applyAgentPrefix = "uw-test-apply"' \
+  "$TAB_ROOT/project.json" > "$TAB_ROOT/project.json.tmp"
+mv "$TAB_ROOT/project.json.tmp" "$TAB_ROOT/project.json"
+mkdir -p "$TAB_ROOT/runtime/logs" "$TAB_ROOT/runtime/reports" "$TAB_ROOT/runtime/locks"
+printf '{"enabled":true,"autoApply":true,"autoMergeToMain":false,"targets":{}}\n' \
+  > "$TAB_ROOT/runtime/state.json"
+printf -- '- 2026-12-03 | x | 1.0.1 | apply | selftest\n' > "$TAB_ROOT/runtime/decisions.md"
+
+# A `herdr` stub: the tab list has no `Upstream Apply` tab, but the agent from
+# the previous round reports one. apply.sh must reuse it, not create another.
+FAKE_HERDR="$TAB_ROOT/bin"
+mkdir -p "$FAKE_HERDR"
+cat > "$FAKE_HERDR/herdr" <<'CMDSTUB'
+#!/bin/sh
+case "$1 $2" in
+  "workspace list") echo '{"result":{"workspaces":[{"label":"selftest","workspace_id":"w9"}]}}' ;;
+  "tab list") echo '{"result":{"tabs":[{"tab_id":"w9:t1","label":"Other"}]}}' ;;
+  "tab create") echo '{"result":{"tab":{"tab_id":"w9:NEW"}}}' ;;
+  "agent get")
+    case "$3" in
+      uw-test-apply-frontend) echo '{"result":{"agent":{"tab_id":"w9:t5","agent_status":"done"}}}' ;;
+      *) exit 1 ;;
+    esac ;;
+  "pane list") echo '{"result":{"panes":[{"tab_id":"w9:t5","pane_id":"w9:p1"}]}}' ;;
+  *) exit 0 ;;
+esac
+CMDSTUB
+chmod +x "$FAKE_HERDR/herdr"
+
+run_capture apply-tab env PATH="$FAKE_HERDR:$PATH" \
+  UPSTREAM_WATCH_PROFILE="$TAB_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/apply.sh" --dry-run
+if grep -q 'w9:NEW' "$TMP/apply-tab.out" 2>/dev/null; then
+  bad 'apply created a new tab although an agent tab was available'
+else
+  pass
+fi
+
 # ------------------------------------------------------- merge backfill
 
 MERGE_ROOT="$TMP/merge"

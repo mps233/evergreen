@@ -259,6 +259,24 @@ WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
 
 TAB_ID="$(herdr tab list --workspace "$WS_ID" | jq -r --arg label "$APPLY_TAB" \
   '.result.tabs[] | select(.label==$label) | .tab_id' | head -1)"
+
+# No tab with that label: an agent from an earlier round may still be alive in
+# one. Reuse its tab instead of opening another — every new tab leaves a closed
+# session behind in the UI, and a run of them is just noise. A tab is only
+# created when no apply agent exists at all.
+if [[ -z "$TAB_ID" ]]; then
+  for B in "${BATCHES[@]}"; do
+    probe_agent="$(uw_cfg .herdr.applyAgentPrefix)-${B%%|*}"
+    probe_tab="$(herdr agent get "$probe_agent" 2>/dev/null | jq -r '.result.agent.tab_id // empty' || true)"
+    if [[ -n "$probe_tab" ]] && herdr tab list --workspace "$WS_ID" 2>/dev/null \
+        | jq -e --arg t "$probe_tab" '.result.tabs[] | select(.tab_id==$t)' >/dev/null 2>&1; then
+      TAB_ID="$probe_tab"
+      log "复用已有 apply tab（${probe_agent}）：$TAB_ID"
+      break
+    fi
+  done
+fi
+
 if [[ -z "$TAB_ID" ]]; then
   if [[ $DRY_RUN -eq 1 ]]; then
     log "DRY: 会创建 tab $APPLY_TAB"
