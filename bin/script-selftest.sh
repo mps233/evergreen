@@ -418,6 +418,49 @@ EOF
 )"
 [[ "$got" == "deny" ]] && pass || bad "curl -F should stay denied (got ${got:-none})"
 
+# ------------------------------- apply merges its own verified batch
+# With autoMergeAfterApply=true and an empty visualHold, a successful apply must
+# reach merge.sh without any human step.
+AM_ROOT="$TMP/apply-merge"
+make_repo "$AM_ROOT"
+mkdir -p "$AM_ROOT/runtime/logs" "$AM_ROOT/runtime/reports" "$AM_ROOT/runtime/locks" \
+         "$AM_ROOT/runtime/worktrees" "$AM_ROOT/runtime/generated/sandbox" \
+         "$AM_ROOT/runtime/generated/settings"
+write_profile "$AM_ROOT/project.json" selftest-automerge "$AM_ROOT/project" "$AM_ROOT/runtime"
+jq '.modules = {apply: {enabled: true}, merge: {enabled: true}}
+    | .policy.autoMergeAfterApply = true
+    | .policy.visualHold = []
+    | .targets = {x: {ecosystem: "npm", package: "x"}}' \
+  "$AM_ROOT/project.json" > "$AM_ROOT/project.json.tmp"
+mv "$AM_ROOT/project.json.tmp" "$AM_ROOT/project.json"
+printf '{"enabled":true,"autoApply":true,"autoMergeToMain":true,"targets":{}}\n' \
+  > "$AM_ROOT/runtime/state.json"
+printf -- '- 2026-12-03 | x | 1.0.1 | apply | selftest\n' > "$AM_ROOT/runtime/decisions.md"
+# A record the guard/merge will accept; apply is stubbed out by an empty batch.
+jq -n '{batch:"frontend", branch:"upstream-watch/frontend-20260103-000000",
+        targets:["x"], versions:{x:"1.0.1"}, status:"ok"}' \
+  > "$AM_ROOT/runtime/reports/apply-frontend-20260103-000000.json"
+
+# No pending apply work => apply must exit 0 and must NOT print a merge.
+run_capture apply-no-work env UPSTREAM_WATCH_PROFILE="$AM_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/apply.sh"
+if grep -q '开始合并' "$TMP/apply-no-work.out"; then
+  bad 'apply started a merge with no batch to apply'
+else
+  pass
+fi
+
+# policy.autoMergeAfterApply=false must suppress the merge even with a batch.
+jq '.policy.autoMergeAfterApply = false' "$AM_ROOT/project.json" \
+  > "$AM_ROOT/project.json.tmp" && mv "$AM_ROOT/project.json.tmp" "$AM_ROOT/project.json"
+run_capture apply-nomerge env UPSTREAM_WATCH_PROFILE="$AM_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/apply.sh"
+if grep -q '开始合并' "$TMP/apply-nomerge.out"; then
+  bad 'autoMergeAfterApply=false still merged'
+else
+  pass
+fi
+
 # ------------------------------------------------------- render stale plist
 
 RENDER_ROOT="$TMP/render"

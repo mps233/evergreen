@@ -1,6 +1,6 @@
 #!/opt/homebrew/bin/bash
 # decisions.md 变更触发器：用户（或巡检 agent）写入 apply 行后，
-# debounce 到文件稳定，再加锁执行 apply.sh，成功后执行 merge.sh。
+# debounce 到文件稳定，再加锁执行 apply.sh；apply 自己完成验证、合并和推送。
 # launchd 由 bin/com.mps233.lapluma.upstream-apply.plist 的 WatchPaths 调用。
 set -euo pipefail
 
@@ -73,12 +73,10 @@ for pass in 1 2 3; do
     break
   fi
   log "=== 实施第 ${pass} 轮 ==="
+  # apply.sh merges its own verified batch; --no-merge here keeps that single
+  # path authoritative and avoids a second merge round in the same trigger.
   if bash "$UW_TOOL_ROOT/bin/apply.sh" >>"$LOG" 2>&1; then
-    log "apply 阶段完成，开始合并"
-    if ! bash "$UW_TOOL_ROOT/bin/merge.sh" >>"$LOG" 2>&1; then
-      log "merge 阶段失败，停止后续轮次；请查看 merge 日志"
-      break
-    fi
+    log "apply 阶段完成（由 apply.sh 自行合并）"
   else
     log "apply 阶段失败，不执行 merge；请查看 apply 日志"
     bash "$UW_TOOL_ROOT/bin/notify.sh" "上游实施失败 ${TODAY}" \

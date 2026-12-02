@@ -90,7 +90,9 @@ else
   echo "[$(date +%H:%M:%S)] autoApply=false，跳过实施" | tee -a "$LOG"
 fi
 
-step 合并 "$UW_TOOL_ROOT/bin/merge.sh"
+# apply.sh merges its own batch. This is the fallback for branches a previous
+# round pushed but could not merge (for example a merge that failed mid-way).
+step 合并补漏 "$UW_TOOL_ROOT/bin/merge.sh"
 
 # 收尾时再同步一次：merge 可能刚推完，或在别的流程里推过。
 git -C "$ROOT" fetch "$REMOTE" "$BASE" >>"$LOG" 2>&1 || true

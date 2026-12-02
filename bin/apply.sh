@@ -29,7 +29,14 @@ export HERDR_ENV=0
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 DRY_RUN=0
-[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+NO_MERGE=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --no-merge) NO_MERGE=1 ;;
+    *) echo "未知参数：$arg" >&2; exit 2 ;;
+  esac
+done
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 run() { if [[ $DRY_RUN -eq 1 ]]; then printf '  $ %s\n' "$*"; else "$@"; fi; }
 
@@ -409,4 +416,29 @@ else
     --body "未产出 ok 记录的批次导致状态为 ${APPLY_STATUS}；分支：${BRANCHES:-无}" --sound request || true
 fi
 
-log "=== done ==="
+# Apply owns the whole job now: a verified batch is merged and pushed from here.
+# merge.sh re-runs the full verification against the merged tree, so the checks
+# above are not trusted blindly. --no-merge is for dry runs and debugging.
+MERGE_STATUS="skipped"
+if (( DRY_RUN == 0 && NO_MERGE == 0 )) && [[ "$APPLY_STATUS" == "ok" ]]; then
+  if [[ "$(uw_cfg 'if .policy.autoMergeAfterApply == null then true else .policy.autoMergeAfterApply end')" == "true" ]]; then
+    log "=== 实施完成，开始合并 ==="
+    if bash "$UW_TOOL_ROOT/bin/merge.sh" >>"$LOG" 2>&1; then
+      MERGE_STATUS="done"
+      log "=== 合并完成 ==="
+    else
+      MERGE_STATUS="failed"
+      log "ERROR: 合并失败，分支保留：$BRANCHES"
+      bash "$UW_TOOL_ROOT/bin/notify.sh" "上游合并失败 $TODAY" \
+        --body "分支已推送但未合入 ${BASE}，查看 merge 日志" --sound request || true
+    fi
+  else
+    log "autoMergeAfterApply=false，跳过合并"
+  fi
+elif [[ "$APPLY_STATUS" != "ok" ]]; then
+  log "实施状态 ${APPLY_STATUS}，不合并"
+else
+  log "dry-run 或 --no-merge，不合并"
+fi
+
+log "=== done (apply=$APPLY_STATUS merge=$MERGE_STATUS) ==="
