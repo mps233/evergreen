@@ -284,6 +284,54 @@ else
 fi
 has 'daily reports the failed steps' "$TMP/daily-fail.out" 'daily done with failures'
 
+# -------------------------------- removed package must not stay "installed"
+# lucide was deleted from the project but the watch kept reporting updates
+# because state.json still carried the old version.
+SY_ROOT="$TMP/sync-removed"
+mkdir -p "$SY_ROOT/project/client" "$SY_ROOT/runtime/logs"
+printf '{"name":"x","dependencies":{},"devDependencies":{}}\n' > "$SY_ROOT/project/client/package.json"
+printf '{"packages":{"":{"name":"x"},"node_modules/react":{"version":"19.3.1"}}}\n' \
+  > "$SY_ROOT/project/client/package-lock.json"
+write_profile "$SY_ROOT/project.json" selftest-sync "$SY_ROOT/project" "$SY_ROOT/runtime"
+jq '.targets = {react: {ecosystem: "npm", package: "react"},
+                 lucide: {ecosystem: "npm", package: "lucide-react"}}
+    | .installedSources = {npm: {type: "npm-lockfile", path: "client/package-lock.json"}}' \
+  "$SY_ROOT/project.json" > "$SY_ROOT/project.json.tmp"
+mv "$SY_ROOT/project.json.tmp" "$SY_ROOT/project.json"
+printf '{"enabled":true,"targets":{"react":{"installed":"19.3.1"},"lucide":{"installed":"1.82.0"}}}\n' \
+  > "$SY_ROOT/runtime/state.json"
+
+if env UPSTREAM_WATCH_PROJECT="" UPSTREAM_WATCH_PROFILE="$SY_ROOT/project.json" \
+    python3 "$TOOL_ROOT/bin/sync-installed.py" >"$TMP/sync-removed.out" 2>&1; then
+  pass
+else
+  bad 'sync-installed failed on a removed package'
+fi
+if jq -e '.targets.lucide.installed == null and .targets.lucide.present == false' \
+    "$SY_ROOT/runtime/state.json" >/dev/null 2>&1; then
+  pass
+else
+  bad 'sync-installed kept a stale installed version for a removed package'
+fi
+has 'sync-installed reports the removal' "$TMP/sync-removed.out" '已从项目移除'
+
+# ------------------------------------ proposals for removed targets ignored
+PW_ROOT="$TMP/pending-removed"
+mkdir -p "$PW_ROOT/runtime/logs" "$PW_ROOT/runtime/reports"
+cp "$SY_ROOT/project.json" "$PW_ROOT/project.json"
+printf '{"enabled":true,"autoApply":false,"autoMergeToMain":false,"targets":{}}\n' \
+  > "$PW_ROOT/runtime/state.json"
+: > "$PW_ROOT/runtime/decisions.md"
+printf -- '- lucide | 1.84.0 | review | removed dependency\n' \
+  > "$PW_ROOT/runtime/reports/decisions-proposed-2026-12-02-frontend-ui.md"
+run_capture pending-removed env UPSTREAM_WATCH_PROFILE="$PW_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/pending.sh"
+if grep -q 'lucide' "$TMP/pending-removed.out"; then
+  bad 'pending still lists a target that left the watchlist'
+else
+  pass
+fi
+
 # ------------------------------------------------------- render stale plist
 
 RENDER_ROOT="$TMP/render"

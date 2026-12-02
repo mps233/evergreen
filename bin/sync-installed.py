@@ -44,7 +44,9 @@ _PROFILE_DATA = json.loads(PROFILE.read_text(encoding="utf-8"))
 ROOT = Path(os.environ.get("UW_PROJECT_ROOT") or _PROFILE_DATA["projectRoot"]).resolve()
 RUNTIME = Path(os.environ.get("UW_RUNTIME_ROOT") or _PROFILE_DATA["runtimeRoot"]).resolve()
 STATE = RUNTIME / "state.json"
-TARGETS = RUNTIME / "targets.json"
+# Read targets from the profile, not the derived runtime copy: a stale copy
+# silently keeps monitoring packages that were removed from the project.
+TARGETS = PROFILE
 
 PROFILE_DATA = _PROFILE_DATA
 SOURCES = PROFILE_DATA.get("installedSources") or {}
@@ -184,18 +186,34 @@ def resolve(target: str, config: dict) -> str | None:
 
 
 def main() -> None:
-    if not STATE.exists() or not TARGETS.exists():
+    if not STATE.exists():
         return
     state = json.loads(STATE.read_text(encoding="utf-8"))
-    targets = json.loads(TARGETS.read_text(encoding="utf-8"))
+    targets = PROFILE_DATA.get("targets") or {}
     target_state = state.setdefault("targets", {})
     changes: list[str] = []
 
+    # A target whose package is no longer in the manifest is gone, not "version
+    # unknown": leaving the old installed value makes the next watch compare a
+    # stale baseline against the registry and report a phantom update forever.
     for target, config in targets.items():
         version = resolve(target, config)
-        if not version:
-            continue
         entry = target_state.setdefault(target, {})
+        if not version:
+            ecosystem = config.get("ecosystem")
+            source = SOURCES.get(target)
+            resolvable = (
+                ecosystem in ("npm", "registry", "go")
+                or (isinstance(source, dict) and source.get("type") != "static")
+            )
+            if resolvable:
+                if entry.get("present") is not False:
+                    changes.append(f"{target}: 已从项目移除")
+                entry["present"] = False
+                entry.pop("installed", None)
+            continue
+        if entry.get("present") is False:
+            entry.pop("present", None)
         if entry.get("installed") != version:
             changes.append(f'{target}: {entry.get("installed")} -> {version}')
             entry["installed"] = version
