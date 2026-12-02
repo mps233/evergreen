@@ -106,12 +106,16 @@ DAILY_STATUS=ok
 if (( ${#FAILED_STEPS[@]} > 0 )); then
   DAILY_STATUS=failed
 fi
-jq --arg ts "$(date +%Y-%m-%dT%H:%M:%S%z)" --arg status "$DAILY_STATUS" \
+if ! jq --arg ts "$(date +%Y-%m-%dT%H:%M:%S%z)" --arg status "$DAILY_STATUS" \
    --arg failed "$(IFS=' '; echo "${FAILED_STEPS[*]:-}")" \
   '.lastDailyRun = {at: $ts, status: $status, failedSteps: $failed}' \
-  "$STATE" > "$STATE.tmp"
-if ! jq -e . "$STATE.tmp" >/dev/null 2>&1; then
-  echo "[$(date +%H:%M:%S)] state.json 写入失败" | tee -a "$LOG"; rm -f "$STATE.tmp"
+  "$STATE" > "$STATE.tmp"; then
+  # set -e must not abort here: a corrupt state is exactly when we still want
+  # to notify and exit with the failure summary.
+  echo "[$(date +%H:%M:%S)] state.json 写入失败（原文件未改动）" | tee -a "$LOG"
+  rm -f "$STATE.tmp"
+elif ! jq -e . "$STATE.tmp" >/dev/null 2>&1; then
+  echo "[$(date +%H:%M:%S)] state.json 序列化结果无效" | tee -a "$LOG"; rm -f "$STATE.tmp"
 elif ! mv "$STATE.tmp" "$STATE"; then
   echo "[$(date +%H:%M:%S)] state.json 替换失败" | tee -a "$LOG"; rm -f "$STATE.tmp"
 fi

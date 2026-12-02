@@ -220,6 +220,70 @@ else
   pass
 fi
 
+# ------------------------------------- merge clean diff (set -e regression)
+# A clean protected-path check returns 1; under `set -e` that must not abort
+# the merge before verification/push.
+CLEAN_ROOT="$TMP/merge-clean"
+make_repo "$CLEAN_ROOT"
+git -C "$CLEAN_ROOT/project" fetch origin main >/dev/null 2>&1
+git -C "$CLEAN_ROOT/project" reset --hard origin/main >/dev/null 2>&1
+CLEAN_BRANCH="upstream-watch/frontend-20260102-000000"
+git -C "$CLEAN_ROOT/project" checkout -b "$CLEAN_BRANCH" origin/main >/dev/null 2>&1
+printf 'changed\n' >> "$CLEAN_ROOT/project/file.txt"
+git -C "$CLEAN_ROOT/project" add file.txt >/dev/null 2>&1
+git -C "$CLEAN_ROOT/project" commit -m bump >/dev/null 2>&1
+CLEAN_SHA="$(git -C "$CLEAN_ROOT/project" rev-parse HEAD)"
+git -C "$CLEAN_ROOT/project" push origin "$CLEAN_BRANCH" >/dev/null 2>&1
+git -C "$CLEAN_ROOT/project" checkout main >/dev/null 2>&1
+
+write_profile "$CLEAN_ROOT/project.json" selftest-clean "$CLEAN_ROOT/project" "$CLEAN_ROOT/runtime"
+jq '.git.syncLocalMain = false
+    | .modules.merge = {enabled: true}
+    | .targets = {x: {ecosystem: "npm", package: "x"}}
+    | .verify = {merge: [], docker: {enabled: false}}'   "$CLEAN_ROOT/project.json" > "$CLEAN_ROOT/project.json.tmp"
+mv "$CLEAN_ROOT/project.json.tmp" "$CLEAN_ROOT/project.json"
+mkdir -p "$CLEAN_ROOT/runtime/logs" "$CLEAN_ROOT/runtime/reports" "$CLEAN_ROOT/runtime/locks" \
+         "$CLEAN_ROOT/runtime/generated/sandbox"
+printf '{"enabled":true,"autoMergeToMain":false}\n' > "$CLEAN_ROOT/runtime/state.json"
+printf -- '- 2026-12-02 | x | 1.0.1 | apply | selftest\n' > "$CLEAN_ROOT/runtime/decisions.md"
+jq -n --arg branch "$CLEAN_BRANCH" --arg commit "$CLEAN_SHA" \
+  '{batch: "frontend", branch: $branch, targets: ["x"], versions: {x: "1.0.1"},
+    commit: $commit, status: "ok"}' \
+  > "$CLEAN_ROOT/runtime/reports/apply-frontend-20260102-000000.json"
+# Stub the sandbox wrapper so verification is instant and deterministic.
+printf '#!/bin/sh\nexit 0\n' > "$CLEAN_ROOT/runtime/generated/sandbox/sandbox-run.sh"
+chmod +x "$CLEAN_ROOT/runtime/generated/sandbox/sandbox-run.sh"
+for p in local net; do : > "$CLEAN_ROOT/runtime/generated/sandbox/upstream-watch-$p.sb"; done
+
+run_capture merge-clean env UPSTREAM_WATCH_PROFILE="$CLEAN_ROOT/project.json" \
+  bash "$TOOL_ROOT/bin/merge.sh" --no-push
+has 'merge clean diff reaches verification' "$TMP/merge-clean.out" '开始验证合并结果'
+has 'merge clean diff completes' "$TMP/merge-clean.out" 'no-push'
+if grep -q '受保护路径检查失败' "$TMP/merge-clean.out"; then
+  bad 'clean diff was misreported as a protected-path error'
+else
+  pass
+fi
+
+# ------------------------------------------------ daily failure exit code
+DAY_ROOT="$TMP/daily-fail"
+mkdir -p "$DAY_ROOT/project" "$DAY_ROOT/runtime/logs" "$DAY_ROOT/runtime/reports" \
+         "$DAY_ROOT/runtime/locks" "$DAY_ROOT/runtime/partials" "$DAY_ROOT/runtime/worktrees" \
+         "$DAY_ROOT/runtime/cache" "$DAY_ROOT/runtime/generated" "$DAY_ROOT/runtime/merge-worktree"
+write_profile "$DAY_ROOT/project.json" selftest-daily "$DAY_ROOT/project" "$DAY_ROOT/runtime"
+jq '.modules = {watch: {enabled: true}, web: {enabled: false}}' \
+  "$DAY_ROOT/project.json" > "$DAY_ROOT/project.json.tmp"
+mv "$DAY_ROOT/project.json.tmp" "$DAY_ROOT/project.json"
+printf '{"enabled":tr' > "$DAY_ROOT/runtime/state.json"   # corrupt on purpose
+: > "$DAY_ROOT/runtime/decisions.md"
+if env UPSTREAM_WATCH_PROFILE="$DAY_ROOT/project.json" bash "$TOOL_ROOT/bin/daily.sh" \
+    >"$TMP/daily-fail.out" 2>&1; then
+  bad 'daily.sh exited 0 despite a failed step'
+else
+  pass
+fi
+has 'daily reports the failed steps' "$TMP/daily-fail.out" 'daily done with failures'
+
 # ------------------------------------------------------- render stale plist
 
 RENDER_ROOT="$TMP/render"

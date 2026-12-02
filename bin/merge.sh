@@ -339,8 +339,10 @@ fi
 
 # 危险路径检查
 FILES="$(git -C "$MERGE_WT" diff --name-only "$BASE_REF"...HEAD)"
-PROTECTED_HITS="$(printf '%s\n' "$FILES" | python3 "$UW_TOOL_ROOT/bin/check-protected-paths.py" "$UW_PROFILE_JSON")"
-PROTECTED_RC=$?
+# `set -e` would kill the script on rc=1 (the "clean" answer), so capture it
+# explicitly and only then branch.
+PROTECTED_RC=0
+PROTECTED_HITS="$(printf '%s\n' "$FILES" | python3 "$UW_TOOL_ROOT/bin/check-protected-paths.py" "$UW_PROFILE_JSON")" || PROTECTED_RC=$?
 case "$PROTECTED_RC" in
   0)
     log "ERROR: 改动包含受保护路径，拒绝合并"
@@ -425,8 +427,14 @@ if [[ "$DOCKER_ENABLED" == "true" ]]; then
       FAILED=1
     fi
   else
-    log "  ❌ docker：verify.docker 已启用但 docker 不可用"
-    FAILED=1
+    DOCKER_REQUIRED="$(uw_cfg 'if .verify.docker.required == null then false else .verify.docker.required end')"
+    if [[ "$DOCKER_REQUIRED" == "true" ]]; then
+      log "  ❌ docker：verify.docker.required=true 但 docker 不可用"
+      FAILED=1
+    else
+      log "  · 跳过 docker：不可用且未标记 required（未验证，不阻断）"
+      DOCKER_SKIPPED=1
+    fi
   fi
 else
   log "  · 跳过 docker：profile 未启用 verify.docker"
@@ -482,7 +490,8 @@ MERGE_SKIPPED="$(IFS=';'; echo "${SKIPPED_PARTS[*]:-}")"
 
 if jq --arg ts "$STAMP" --arg b "${MERGED[*]}" --arg sha "$NEW_SHA" \
   --arg status "$MERGE_STATUS" --arg skipped "$MERGE_SKIPPED" \
-  '.lastMergeRun = {at: $ts, status: $status, branches: $b, mainSha: $sha, skipped: $skipped}' \
+  --argjson dockerSkipped "${DOCKER_SKIPPED:-0}" \
+  '.lastMergeRun = {at: $ts, status: $status, branches: $b, mainSha: $sha, skipped: $skipped, dockerSkipped: ($dockerSkipped==1)}' \
   "$STATE" > "$STATE.tmp" 2>>"$LOG" && mv "$STATE.tmp" "$STATE" 2>>"$LOG"; then
   :
 else
