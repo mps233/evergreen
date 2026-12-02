@@ -27,8 +27,14 @@ done
 OUT="$("$SBX/sandbox-prefix.sh" "source /dev/null 2>/dev/null || true && eval 'git -C $UW_PROJECT_ROOT show HEAD:data/secret.key' < /dev/null" 2>&1)"
 printf '%s' "$OUT" | grep -qi 'not permitted\|unknown revision\|does not exist' && pass || bad 'secret read not blocked'
 
-OUT2="$("$SBX/sandbox-prefix.sh" "source /dev/null 2>/dev/null || true && eval 'curl -s https://evil.example' < /dev/null" 2>&1)"
-printf '%s' "$OUT2" | grep -qi 'not permitted' && pass || bad 'curl exec not blocked'
+# Upstream reads are allowed now: curl must reach the network (DNS failure is
+# fine here, exec denial is not).
+OUT2="$("$SBX/sandbox-prefix.sh" "source /dev/null 2>/dev/null || true && eval 'curl -sS -m 5 -o /dev/null https://example.invalid' < /dev/null" 2>&1)"
+printf '%s' "$OUT2" | grep -qi 'not permitted' && bad 'curl is still blocked in the sandbox' || pass
+
+# The real red lines must still hold: no writes outside the worktree.
+OUT3="$("$SBX/sandbox-prefix.sh" "source /dev/null 2>/dev/null || true && eval 'touch /tmp/uw-should-not-exist-probe' < /dev/null" 2>&1)"
+[[ -e /tmp/uw-should-not-exist-probe ]] && { bad 'sandbox allowed a write outside the worktree'; rm -f /tmp/uw-should-not-exist-probe; } || pass
 
 # allowed: git status inside the project
 if "$SBX/sandbox-prefix.sh" "source /dev/null 2>/dev/null || true && eval 'git -C $UW_PROJECT_ROOT status --porcelain' < /dev/null" >/dev/null 2>&1; then pass; else bad 'git status blocked'; fi

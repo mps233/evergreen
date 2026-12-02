@@ -1,24 +1,16 @@
 (version 1)
 (allow default)
 
-;; validation profile: no external network; localhost TCP/UDP only for tests
-(deny network*)
+;; validation profile: writes confined to the worktree/cache; upstream reads allowed
+;; upstream reads (clone/fetch/curl) need egress; writes stay confined below
+(allow network-outbound)
 (allow network-bind (local ip "localhost:*"))
 (allow network-inbound (local ip "localhost:*"))
-(allow network-outbound (remote ip "localhost:*"))
 
 (deny appleevent-send)
 (deny process-exec
-  (literal "/usr/bin/open")
   (literal "/usr/bin/osascript")
-  (literal "/usr/bin/security")
-  (literal "/usr/bin/curl")
-  (literal "/usr/bin/ssh")
-  (literal "/usr/bin/scp")
-  (literal "/usr/bin/nc")
-  (literal "/usr/bin/git")
-  (literal "/opt/homebrew/bin/git")
-  (literal "/usr/local/bin/git"))
+  (literal "/usr/bin/security"))
 
 (deny file-write*)
 (allow file-write*

@@ -9,16 +9,8 @@
 
 (deny appleevent-send)
 (deny process-exec
-  (literal "/usr/bin/open")
   (literal "/usr/bin/osascript")
-  (literal "/usr/bin/security")
-  (literal "/usr/bin/curl")
-  (literal "/usr/bin/ssh")
-  (literal "/usr/bin/scp")
-  (literal "/usr/bin/nc")
-  (literal "/usr/bin/git")
-  (literal "/opt/homebrew/bin/git")
-  (literal "/usr/local/bin/git"))
+  (literal "/usr/bin/security"))
 
 (deny file-write*)
 (allow file-write*

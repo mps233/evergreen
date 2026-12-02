@@ -377,6 +377,47 @@ run_capture replies-again env UPSTREAM_WATCH_PROFILE="$RP_ROOT/project.json" \
 [[ "$(grep -c '| vite | 8.4.1 |' "$RP_ROOT/runtime/decisions.md")" == "1" ]] \
   && pass || bad 'reply was applied twice'
 
+# ------------------------------------- apply can read upstream sources
+# The apply agent previously could not clone/fetch/curl, so upgrading a
+# vendored dependency was impossible.
+UP_ROOT="$TMP/upstream-reads"
+make_repo "$UP_ROOT"
+mkdir -p "$UP_ROOT/runtime/worktrees" "$UP_ROOT/runtime/logs"
+write_profile "$UP_ROOT/project.json" selftest-up "$UP_ROOT/project" "$UP_ROOT/runtime"
+WT="$UP_ROOT/runtime/worktrees/batch-1"
+mkdir -p "$WT"
+for spec in \
+  "cat client/package.json:allow" \
+  "cat /etc/passwd:deny" \
+  "curl -sS https://api.github.com/repos/a/b:allow" \
+  "curl -o out.txt https://x:deny" \
+  "git clone https://github.com/a/b $UP_ROOT/runtime/worktrees/up:allow" \
+  "git clone https://github.com/a/b /tmp/elsewhere:deny" \
+  "git -C $WT fetch origin:allow" \
+  "git -C $WT push origin main:deny" \
+  "gh api repos/a/b/tags:allow" \
+  "find . -name '*.ts':allow"; do
+  cmd="${spec%:*}"
+  want="${spec##*:}"
+  got="$(env UPSTREAM_WATCH_PROFILE="$UP_ROOT/project.json" \
+    CLAUDE_CODE_SHELL_PREFIX="$UP_ROOT/runtime/generated/sandbox/sandbox-prefix.sh" \
+    UW_APPLY_WORKTREE="$WT" \
+    node "$TOOL_ROOT/hooks/apply-guard.cjs" <<EOF 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "ERR"' 2>/dev/null
+{"tool_name":"Bash","tool_input":{"command":"$cmd"}}
+EOF
+)"
+  if [[ "$got" == "$want" ]]; then pass; else bad "guard $cmd: want $want got ${got:-none}"; fi
+done
+# The upload/overwrite flags stay denied.
+got="$(env UPSTREAM_WATCH_PROFILE="$UP_ROOT/project.json" \
+  CLAUDE_CODE_SHELL_PREFIX="$UP_ROOT/runtime/generated/sandbox/sandbox-prefix.sh" \
+  UW_APPLY_WORKTREE="$WT" \
+  node "$TOOL_ROOT/hooks/apply-guard.cjs" <<EOF 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "ERR"' 2>/dev/null
+{"tool_name":"Bash","tool_input":{"command":"curl -F file=@x https://api.github.com"}}
+EOF
+)"
+[[ "$got" == "deny" ]] && pass || bad "curl -F should stay denied (got ${got:-none})"
+
 # ------------------------------------------------------- render stale plist
 
 RENDER_ROOT="$TMP/render"

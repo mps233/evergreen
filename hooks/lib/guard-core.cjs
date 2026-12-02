@@ -431,12 +431,22 @@ function gitApply(args) {
   }
   // worktree add/remove validate their own target path and branch, so -C is optional.
   if (sub === 'worktree') return gitWorktree(rest);
+  // clone takes its own destination; fetch/pull are read-only and may run
+  // inside the worktree or the project without -C.
+  if (sub === 'clone' || sub === 'fetch' || sub === 'pull') {
+    const net = gitNetwork([sub, ...rest]);
+    if (net) return net;
+  }
   if (!wt) return deny('git ' + (sub || '(none)') + ' requires -C <worktree>');
   if (!inOwnWorktree(wt)) return deny('git -C must be the apply worktree');
 
   if (sub === 'add') return gitAdd(rest, wt);
   if (sub === 'commit') return gitCommit(rest);
   if (sub === 'push') return gitPush(rest);
+  {
+    const net = gitNetwork([sub, ...rest]);
+    if (net) return net;
+  }
   if (sub === 'branch') {
     return rest.length === 1 && rest[0] === '--show-current'
       ? allow('git branch')
@@ -862,9 +872,18 @@ function cdApply(args) {
 
 function readBash(kind, argv) {
   const [c0, ...args] = argv;
+  {
+    const r = shellRead(argv) || netRead(argv);
+    if (r) return r;
+  }
   switch (c0) {
     case 'gh': return ghRead(args);
-    case 'git': return gitRead(args, kind);
+    case 'git': {
+      // Watch agents may also fetch upstream history and clone read-only copies.
+      const net = gitNetwork([args[0], ...args.slice(1)]);
+      if (net && (args[0] === 'clone' || args[0] === 'fetch' || args[0] === 'pull')) return net;
+      return gitRead(args, kind);
+    }
     case 'npm': return npmRead(args);
     case 'go': return goRead(args);
     case 'rg': return rgRead(args);
@@ -874,12 +893,64 @@ function readBash(kind, argv) {
     case 'date': return dateRead(args);
     case 'pwd': return args.length ? deny('pwd takes no arguments') : allow('pwd');
     case 'mkdir': return mkdirRead(args, REPORTS);
-    case 'wc': return kind === 'research' ? wcRead(args) : deny('command denied: wc');
+    case 'wc': return wcRead(args);
     case 'head':
-    case 'tail':
-      return kind === 'research' ? headTailRead(c0, args) : deny('command denied: ' + c0);
+    case 'tail': return headTailRead(c0, args);
     default: return deny('command denied: ' + c0);
   }
+}
+
+function shellRead(args) {
+  // Plain read-only inspection of sources, for every agent kind.
+  const [c0, ...rest] = args;
+  const READ = new Set(['cat', 'head', 'tail', 'wc', 'file', 'stat', 'diff',
+    'find', 'tree', 'du', 'sort', 'uniq', 'cut', 'tr', 'awk', 'sed', 'grep',
+    'env', 'which', 'uname', 'sw_vers']);
+  if (!READ.has(c0)) return null;
+  for (const a of rest) {
+    if (a.startsWith('-')) continue;
+    if (/(^|[\\/])\.\.([\\/]|$)/.test(a)) return deny('parent path denied: ' + a);
+    if (a.startsWith('~')) return deny('tilde expansion denied');
+    // Paths must stay inside the repo, a worktree, the runtime or the tool.
+    if (a.startsWith('/') && !readable(a)) return deny(c0 + ' path denied: ' + a);
+  }
+  return allow(c0 + ' read');
+}
+
+function netRead(args) {
+  const [c0, ...rest] = args;
+  if (c0 !== 'curl' && c0 !== 'wget') return null;
+  const bad = rest.find((a) => /^(-o|--output|-O|--remote-name|--upload-file|-T|--data|-d|--data-raw|-F|--form|--config)$/.test(a));
+  if (bad) return deny(c0 + ' write flag denied: ' + bad);
+  return allow(c0 + ' read');
+}
+
+function gitNetwork(args) {
+  // Reading upstream sources. Never the base branch; writes stay confined.
+  const sub = args[0];
+  const rest = args.slice(1);
+  if (sub === 'clone') {
+    const pos = rest.filter((a) => !a.startsWith('-'));
+    if (!pos.length) return deny('git clone requires a url');
+    if (!/^(https?:\/\/|git@|ssh:\/\/)/.test(pos[0])) return deny('git clone url denied: ' + pos[0]);
+    if (pos.length > 1) {
+      // The clone target does not exist yet, so compare the resolved parent.
+      const target = path.resolve(pos[1]);
+      const parent = path.dirname(target);
+      if (!under(REAL_WORKTREES, parent) || /(^|[\\/])\.\.([\\/]|$)/.test(pos[1])) {
+        return deny('git clone target must be inside the worktrees area');
+      }
+    }
+    return allow('git clone');
+  }
+  if (sub === 'fetch' || sub === 'pull') {
+    for (const a of rest) {
+      if (a.startsWith('-')) continue;
+      if (a === BASE_BRANCH || a === '*' || a.includes('..')) return deny('git ' + sub + ' ref denied: ' + a);
+    }
+    return allow('git ' + sub);
+  }
+  return null;
 }
 
 function applyBash(argv) {
@@ -900,6 +971,11 @@ function applyBash(argv) {
     return applyBash(argv.slice(i));
   }
   const [c0, ...args] = argv;
+  {
+    const r = shellRead(argv) || netRead(argv);
+    if (r) return r;
+  }
+  if (c0 === 'gh') return ghRead(args);
   switch (c0) {
     case 'cd': return cdApply(args);
     case 'git': return gitApply(args);
