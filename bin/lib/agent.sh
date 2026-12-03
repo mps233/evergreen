@@ -1,172 +1,182 @@
 #!/opt/homebrew/bin/bash
-# Shared helpers for running work inside a module's Claude session.
+# Shared helpers for running work inside a module's Rex session.
 #
-# The model the operator sees in Alma: one session per module ("Upstream Watch",
-# "Upstream Apply", "Arknights Activity", "Tech Research"). Rounds do not open
-# terminals of their own — the prompt is typed into that session and the turn
-# runs there, so everything a module does is readable in one place and nothing
-# accumulates.
+# The model the operator sees in the Rex app: one Rex session per module
+# ("Upstream Watch", "Upstream Apply", "Arknights Activity", "Tech Research").
+# Rounds type their prompt into that session's terminal and the turn runs
+# there, so everything a module does is readable in one place and the session
+# list never grows. The Rex server owns the sessions, so quitting an app does
+# not take them down.
 #
-# Alma lists a terminal only when it carries `alma.session = claude:id:<uuid>`,
-# so the module session is a real Claude terminal with a stable session id kept
-# in the runtime state.
+# A terminal block reports what its program is doing (OSC 7501): idle, working,
+# done, blocked, error. That is what tells a round when its turn is over.
+#
+# A handle is "session_id|block_id"; treat it as opaque.
 #
 # Sourced after bin/lib/common.sh.
 
-# Absolute paths: `run` does not search the login PATH for its program.
-# herdr-core spawns terminals with the core server's environment, not the
-# caller's, so PATH must be handed over explicitly: without it the session's
-# shell sees only the system dirs and go/npm fail with 127.
+# Rex is used through its login-shell environment; these paths must not depend
+# on whatever PATH the scheduling daemon happened to have.
 UW_SESSION_PATH="${UW_SESSION_PATH:-$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
+export PATH="$UW_SESSION_PATH${PATH:+:$PATH}"
 UW_CLAUDE_BIN="${UW_CLAUDE_BIN:-$HOME/.local/bin/claude}"
-UW_HERDR_CORE="${UW_HERDR_CORE:-$HOME/.local/bin/herdr-core}"
+# Rex ships inside its app bundle and is on PATH only in a shell the app
+# configured; a launchd script must find it by path.
+UW_REX="${UW_REX:-}"
+if [[ -z "$UW_REX" ]]; then
+  UW_REX="$(command -v rex 2>/dev/null || true)"
+fi
+if [[ -z "$UW_REX" ]]; then
+  UW_REX="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+fi
+UW_REX_STATE="${UW_REX_STATE:-$UW_RUNTIME_ROOT/rex-sessions.json}"
 
 uw_agent_available() {
-  [[ -x "$UW_HERDR_CORE" ]] || return 1
-  "$UW_HERDR_CORE" server status >/dev/null 2>&1
+  command -v "$UW_REX" >/dev/null 2>&1 || return 1
+  "$UW_REX" whoami >/dev/null 2>&1
 }
 
-# uw_claude_session_args <uuid> -- the flag that starts Claude on that session.
-# `--session-id` refuses an id that already exists, and `run --bg` reports only
-# that the terminal started, not whether the program then died. So decide from
-# Claude's own session files: existing history resumes, a new id is created.
-uw_claude_session_args() {
-  local uuid="$1"
-  if compgen -G "$HOME/.claude/projects/*/$uuid.jsonl" >/dev/null 2>&1; then
-    printf '%s\n' "--resume" "$uuid"
+# uw_rex_slug <label> -- a key for the state file.
+uw_rex_slug() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed -e 's/^-//' -e 's/-$//'
+}
+
+# uw_rex_state_get <slug> <field>
+uw_rex_state_get() {
+  local slug="$1" field="$2"
+  [[ -f "$UW_REX_STATE" ]] || return 0
+  jq -r --arg s "$slug" --arg f "$field" '.[$s][$f] // empty' "$UW_REX_STATE" 2>/dev/null || true
+}
+
+# uw_rex_state_put <slug> <session_id> <block_id> <label>
+uw_rex_state_put() {
+  local slug="$1" sid="$2" bid="$3" label="$4" tmp
+  mkdir -p "$(dirname "$UW_REX_STATE")"
+  tmp="$UW_REX_STATE.tmp.$$"
+  if [[ -f "$UW_REX_STATE" ]]; then
+    jq --arg s "$slug" --arg sid "$sid" --arg bid "$bid" --arg l "$label" \
+      '.[$s] = {session_id: $sid, block_id: $bid, label: $l}' "$UW_REX_STATE" > "$tmp" 2>/dev/null
   else
-    printf '%s\n' "--session-id" "$uuid"
+    jq -n --arg s "$slug" --arg sid "$sid" --arg bid "$bid" --arg l "$label" \
+      '{($s): {session_id: $sid, block_id: $bid, label: $l}}' > "$tmp" 2>/dev/null
   fi
+  [[ -s "$tmp" ]] && chmod 600 "$tmp" && mv "$tmp" "$UW_REX_STATE"
 }
 
-# The space label Alma groups sessions under. It must come from a terminal in
-# THIS project: taking the first one on the machine puts the session in whatever
-# workspace happened to be listed first (another project, usually).
-uw_agent_space() {
-  local want="$1" a rec space cwd fallback=""
-  [[ -n "$want" ]] || return 0
-  want="${want%/}"
-  while IFS= read -r a; do
-    [[ -n "$a" ]] || continue
-    rec="$("$UW_HERDR_CORE" get "$a" 2>/dev/null || true)"
-    space="$(printf '%s' "$rec" | jq -r '.labels["herdr.space"] // empty' 2>/dev/null || true)"
-    [[ -n "$space" ]] || continue
-    cwd="$(printf '%s' "$rec" | jq -r '.cwd // empty' 2>/dev/null || true)"
-    cwd="${cwd%/}"
-    if [[ "$cwd" == "$want" || "$cwd" == "$want"/* ]]; then
-      printf '%s\n' "$space"
-      return 0
-    fi
-    [[ -n "$fallback" ]] || fallback="$space"
-  done < <("$UW_HERDR_CORE" ls --all 2>/dev/null | jq -r '.terminals[].address' 2>/dev/null)
-  # Nothing in this project is open: any space still beats no space at all.
-  [[ -n "$fallback" ]] && printf '%s\n' "$fallback"
-  return 0
+# uw_rex_block_alive <block_id>
+uw_rex_block_alive() {
+  local bid="$1"
+  [[ -n "$bid" ]] || return 1
+  "$UW_REX" block inspect "$bid" --json >/dev/null 2>&1
+}
+
+# uw_rex_status <session_id> <block_id> -- idle | working | done | blocked | error
+# Prints nothing when the program has not reported a status (yet).
+uw_rex_status() {
+  local sid="$1" bid="$2" out
+  out="$("$UW_REX" api call -s "$sid" block.method \
+    "{\"block_id\":\"$bid\",\"method\":\"program_status\"}" 2>/dev/null || true)"
+  printf '%s' "$out" | jq -r '
+    [.records[]?] | map(select((.id // "") == "")) | .[0] // empty | .state // empty
+  ' 2>/dev/null || true
 }
 
 # uw_session_ensure <label> <cwd> [claude args...]
-# Prints the address of the module's Claude session, creating it on first use.
-# The args are the module's own (settings, budget); they apply for the life of
-# the session, which is why each module starts its session once.
+# Prints the handle of the module's session, creating it on first use. The args
+# are the module's own (settings, budget) and apply for the life of the session.
 uw_session_ensure() {
   local label="$1" cwd="$2"
   shift 2
-  local slug addr space uuid_file uuid state i pid title
+  local slug sid bid out i status
 
-  # Terminal names are [a-z0-9-_] only; the readable label becomes the title.
-  slug="$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed -e 's/^-//' -e 's/-$//')"
+  slug="$(uw_rex_slug "$label")"
   [[ -n "$slug" ]] || slug="upstream-watch"
 
-  addr="$("$UW_HERDR_CORE" get "$slug" 2>/dev/null | jq -r '.address // empty' 2>/dev/null || true)"
-  if [[ -n "$addr" ]]; then
-    state="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.state // empty' 2>/dev/null || true)"
-    if [[ "$state" == "live" ]]; then
-      printf '%s\n' "$addr"
-      return 0
-    fi
-    "$UW_HERDR_CORE" rm "$addr" >/dev/null 2>&1 || true
+  sid="$(uw_rex_state_get "$slug" session_id)"
+  bid="$(uw_rex_state_get "$slug" block_id)"
+  if [[ -n "$sid" && -n "$bid" ]] && uw_rex_block_alive "$bid"; then
+    printf '%s|%s\n' "$sid" "$bid"
+    return 0
   fi
 
-  uuid_file="$UW_RUNTIME_ROOT/sessions/$slug.uuid"
-  mkdir -p "$(dirname "$uuid_file")"
-  if [[ -s "$uuid_file" ]]; then
-    uuid="$(cat "$uuid_file")"
-  else
-    uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-    printf '%s\n' "$uuid" > "$uuid_file"
-    chmod 600 "$uuid_file"
-  fi
-
-  space="$(uw_agent_space "$cwd")"
-  local label_args=()
-  [[ -n "$space" ]] && label_args+=("--label" "herdr.space=$space")
-
-  local sess_args
-  mapfile -t sess_args < <(uw_claude_session_args "$uuid")
-  # The launcher's own session id must not leak in, or the module joins it.
-  "$UW_HERDR_CORE" run --json --bg --keep --outlive-parent --name "$slug" --cwd "$cwd" \
-    "${label_args[@]}" --no-notify -- /usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
+  out="$("$UW_REX" new "$label" -c "$cwd" --window "$label" --json -- \
+    /usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
     PATH="$UW_SESSION_PATH" "UPSTREAM_WATCH_PROJECT=${UW_SLUG:-}" HERDR_ENV=0 \
-    "$UW_CLAUDE_BIN" "${sess_args[@]}" "$@" >/dev/null 2>&1 || return 1
-
-  addr="$("$UW_HERDR_CORE" get "$slug" 2>/dev/null | jq -r '.address // empty')"
-  [[ -n "$addr" ]] || return 1
-
-  # Wait for the TUI: text sent before it is ready is dropped.
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    state="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.status.state // empty' 2>/dev/null || true)"
-    [[ "$state" == "idle" || "$state" == "done" ]] && break
-    sleep 2
-  done
-
-  # Name it, so the session list reads like the module.
-  for i in 1 2 3; do
-    "$UW_HERDR_CORE" send "$addr" "/rename $label" >/dev/null 2>&1 || true
-    sleep 2
-    title="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.title // empty' 2>/dev/null || true)"
-    [[ "$title" == "$label" ]] && break
-  done
-
-  # Label it ourselves as well: Alma's scan can lag, and this is its format.
-  for i in 1 2 3 4 5; do
-    pid="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.foreground.pid // empty' 2>/dev/null || true)"
-    [[ -n "$pid" ]] && break
-    sleep 1
-  done
-  if [[ -n "$pid" ]]; then
-    "$UW_HERDR_CORE" label "$addr" "alma.session=claude:id:$uuid" "alma.session.fg=$pid" \
-      >/dev/null 2>&1 || true
+    "$UW_CLAUDE_BIN" "$@")" || {
+    printf 'session %s: create failed: %s\n' "$label" "$out" >&2
+    return 1
+  }
+  sid="$(printf '%s' "$out" | jq -r '.session_id // empty')"
+  bid="$(printf '%s' "$out" | jq -r '.initial_windows[0].block_ids[0] // empty')"
+  if [[ -z "$sid" || -z "$bid" ]]; then
+    printf 'session %s: no ids in %s\n' "$label" "$out" >&2
+    return 1
   fi
-  printf '%s\n' "$addr"
+  uw_rex_state_put "$slug" "$sid" "$bid" "$label"
+
+  # Wait for the TUI to report a status; text sent before that is dropped.
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    status="$(uw_rex_status "$sid" "$bid")"
+    [[ -n "$status" ]] && break
+    sleep 2
+  done
+  printf '%s|%s\n' "$sid" "$bid"
 }
 
-# uw_session_prompt <address> <prompt> [timeout seconds]
-# Waits for the session to be free, types the prompt, and waits out the turn.
-# Never types into a working session: Claude would queue the text behind the
-# running turn, and a second apply dispatch would then rebind the guard while
-# the first one is still editing.
+# uw_session_prompt <handle> <prompt> [timeout seconds]
+# Types the prompt into the block, submits it, and waits for the turn to end.
 uw_session_prompt() {
-  local addr="$1" prompt="$2" timeout_s="${3:-7200}" waited=0 status
-  while (( waited < timeout_s )); do
-    status="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.status.state // empty' 2>/dev/null || true)"
-    if [[ "$status" != "working" ]]; then
-      if "$UW_HERDR_CORE" send "$addr" "$prompt" >/dev/null 2>&1; then
-        "$UW_HERDR_CORE" wait "$addr" --timeout "$timeout_s" >/dev/null 2>&1
-        return $?
-      fi
-    fi
-    "$UW_HERDR_CORE" wait "$addr" --timeout 120 >/dev/null 2>&1 || true
-    waited=$((waited + 120))
+  local handle="$1" prompt="$2" timeout_s="${3:-7200}"
+  local sid="${handle%%|*}" bid="${handle#*|}"
+  local status i waited=0 saw_working=0
+
+  # Never type into a working session.
+  for i in $(seq 1 60); do
+    status="$(uw_rex_status "$sid" "$bid")"
+    [[ "$status" == "working" ]] || break
+    sleep 10
   done
-  printf 'session %s: still busy or prompt rejected\n' "$addr" >&2
+
+  printf '%s' "$prompt" | "$UW_REX" send -b "$bid" >/dev/null 2>&1 || return 1
+  "$UW_REX" send-key -b "$bid" enter >/dev/null 2>&1 || return 1
+
+  # Wait for the turn to start (so a stale idle is not read as completion).
+  for i in $(seq 1 24); do
+    status="$(uw_rex_status "$sid" "$bid")"
+    [[ "$status" == "working" ]] && { saw_working=1; break; }
+    sleep 5
+  done
+
+  # Wait for it to stop working.
+  while (( waited < timeout_s )); do
+    status="$(uw_rex_status "$sid" "$bid")"
+    case "$status" in
+      done|idle)
+        # A session that never reported working may still be starting up; if it
+        # was working before, this is the end of the turn.
+        (( saw_working )) && return 0
+        sleep 10
+        status="$(uw_rex_status "$sid" "$bid")"
+        [[ "$status" == "done" || "$status" == "idle" ]] && return 0
+        ;;
+      blocked|error)
+        printf 'session %s: program reported %s\n' "$bid" "$status" >&2
+        return 1
+        ;;
+    esac
+    sleep 10
+    waited=$((waited + 10))
+  done
+  printf 'session %s: turn did not finish in %ss\n' "$bid" "$timeout_s" >&2
   return 1
 }
 
-# uw_session_tail <address> <logfile> -- copy the session's screen into the log.
+# uw_session_tail <handle> <logfile> -- copy the block's screen into the log.
 uw_session_tail() {
-  local addr="$1" log="$2"
+  local handle="$1" log="$2"
+  local sid="${handle%%|*}" bid="${handle#*|}"
   {
-    printf '\n--- %s (%s) ---\n' "$addr" "$(date +%H:%M:%S)"
-    "$UW_HERDR_CORE" read "$addr" 2>&1 | tail -80
+    printf '\n--- %s (%s) ---\n' "$bid" "$(date +%H:%M:%S)"
+    "$UW_REX" capture -b "$bid" --trim 2>&1 | tail -80
   } >> "$log" 2>&1 || true
 }

@@ -67,7 +67,7 @@ if [[ $DRY_RUN -eq 1 ]]; then
   exit 0
 fi
 
-uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
+uw_agent_available || { log "ERROR: Rex 不可用"; exit 1; }
 SESSION="$(uw_session_ensure "$TAB_LABEL" "$ROOT" --permission-mode dontAsk --settings "$SETTINGS" \
   --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
   || { log "ERROR: 无法启动会话 $TAB_LABEL"; exit 1; }

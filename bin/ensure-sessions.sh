@@ -1,9 +1,9 @@
 #!/opt/homebrew/bin/bash
 # Make sure each enabled module's Claude session exists.
 #
-# The sessions live in herdr-core and are kept alive across rounds, but a
-# machine sleep, an Alma restart or a quit kills the Claude processes and the
-# terminal ends. Alma then shows no session at all until the next round. This
+# The sessions live in the Rex server and are kept alive across rounds, but
+# a machine sleep or a server restart can end the Claude processes and the
+# block ends. Alma then shows no session at all until the next round. This
 # runs from launchd on an interval and brings them back, so the four rows are
 # there whenever the operator looks.
 #
@@ -32,20 +32,16 @@ rc=0
 ensure() {
   local label="$1" settings="$2"
   shift 2
-  local before after
-  before="$("$UW_HERDR_CORE" get "$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed -e 's/^-//' -e 's/-$//')" 2>/dev/null | jq -r '.state // empty' || true)"
-  if [[ "$before" == "live" ]]; then
-    return 0
-  fi
+  local after
   if after="$(uw_session_ensure "$label" "$UW_PROJECT_ROOT" --permission-mode dontAsk --settings "$settings" "$@" 2>>"$LOG")"; then
-    (( VERBOSE )) && log "已创建 $label ($after)"
+    (( VERBOSE )) && log "会话就绪 $label ($after)"
     return 0
   fi
   log "WARN: 无法创建会话 $label"
   rc=1
 }
 
-uw_agent_available || { log "herdr-core 不可用"; exit 1; }
+uw_agent_available || { log "Rex 不可用"; exit 1; }
 
 if module_enabled watch; then
   ensure "$(uw_cfg .herdr.tabs.watch)" "$UW_GENERATED/settings/claude-settings.json" \

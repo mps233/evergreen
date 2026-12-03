@@ -279,7 +279,7 @@ MAX_BUDGET="$(uw_cfg '.budgets.apply.maxBudgetUsd // .herdr.applyMaxBudgetUsd //
 # apply round is readable in "Upstream Apply" instead of scattering terminals.
 # The session's process environment is fixed at start, so the batch it is working
 # on is declared in apply-slots/active.json, which the guard reads.
-uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
+uw_agent_available || { log "ERROR: Rex 不可用"; exit 1; }
 export CLAUDE_CODE_SHELL_PREFIX="$SANDBOX_PREFIX" UPSTREAM_WATCH_PROJECT="$UW_SLUG" HERDR_ENV=0
 SESSION="$(uw_session_ensure "$APPLY_TAB" "$ROOT" --permission-mode dontAsk \
   --settings "$SETTINGS" \

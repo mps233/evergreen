@@ -188,13 +188,15 @@ if (( CACHE_MB > 2048 )); then
 fi
 
 # --- agent runtime ----------------------------------------------------------
-CORE_BIN="${UW_HERDR_CORE:-$HOME/.local/bin/herdr-core}"
-if [[ ! -x "$CORE_BIN" ]]; then
-  fail 'herdr-core 不可用：巡检/实施无法启动'
-elif ! "$CORE_BIN" server status >/dev/null 2>&1; then
-  fail 'herdr-core 服务未运行：巡检/实施无法启动'
+# shellcheck source=lib/agent.sh
+source "$DIR/lib/agent.sh"
+if ! uw_agent_available; then
+  fail 'Rex 不可用：巡检/实施无法启动'
+elif ! "$UW_REX" api call server.status >/dev/null 2>&1; then
+  fail 'Rex 服务未响应：巡检/实施无法启动'
 else
-  ok "agent runtime：herdr-core $("$CORE_BIN" --version 2>/dev/null | head -1)"
+  REX_VER="$("$UW_REX" whoami --json 2>/dev/null | jq -r '.rex_version // empty')"
+  ok "agent runtime：Rex ${REX_VER:-unknown}"
 fi
 
 # --- notification channel ---------------------------------------------------

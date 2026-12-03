@@ -133,7 +133,7 @@ python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >> "$LOG" 2>&1 || log "WARN: insta
 # per group, so nothing appears in the session list and the whole round can be
 # read in one place afterwards. Groups run one after another — a single session
 # takes one turn at a time.
-uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
+uw_agent_available || { log "ERROR: Rex 不可用"; exit 1; }
 SESSION="$(uw_session_ensure "$TAB_LABEL" "$ROOT" --permission-mode dontAsk --settings "$SETTINGS" \
   --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
   || { log "ERROR: 无法启动会话 $TAB_LABEL"; exit 1; }
