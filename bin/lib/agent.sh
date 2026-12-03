@@ -89,6 +89,17 @@ uw_rex_block_alive() {
   "$UW_REX" block inspect "$bid" --json >/dev/null 2>&1
 }
 
+# uw_rex_status <session_id> <block_id> -- idle | working | done | blocked | error
+# Prints nothing when the program has not reported a status (yet).
+uw_rex_status() {
+  local sid="$1" bid="$2" out
+  out="$("$UW_REX" api call -s "$sid" block.method \
+    "{\"block_id\":\"$bid\",\"method\":\"program_status\"}" 2>/dev/null || true)"
+  printf '%s' "$out" | jq -r '
+    [.records[]?] | map(select((.id // "") == "")) | .[0] // empty | .state // empty
+  ' 2>/dev/null || true
+}
+
 # uw_rex_session_alive <session_id>
 uw_rex_session_alive() {
   local sid="$1"

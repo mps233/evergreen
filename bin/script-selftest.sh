@@ -688,6 +688,16 @@ else
   pass
 fi
 
+# agent.sh must define every helper its callers use. A rewrite that drops one
+# otherwise fails only at runtime, as a prompt that never finishes.
+missing=""
+for fn in uw_agent_available uw_rex_slug uw_rex_state_file uw_rex_session_get \
+  uw_rex_session_put uw_rex_module_get uw_rex_module_put uw_rex_block_alive \
+  uw_rex_session_alive uw_rex_status uw_session_ensure uw_session_prompt uw_session_tail; do
+  grep -q "^$fn()" "$TOOL_ROOT/bin/lib/agent.sh" || missing="$missing $fn"
+done
+[[ -z "$missing" ]] && pass || bad "agent.sh missing:$missing"
+
 # Alert digest must not change just because time passed.
 SW_ROOT="$TMP/status-watch"
 mkdir -p "$SW_ROOT/runtime/logs" "$SW_ROOT/runtime/reports"
