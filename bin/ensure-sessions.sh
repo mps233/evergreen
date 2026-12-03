@@ -14,6 +14,7 @@ export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$HOME/.local/bin:/usr/local/bi
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=lib/common.sh
 source "$DIR/lib/common.sh"
+uw_load_profile
 # shellcheck source=lib/agent.sh
 source "$DIR/lib/agent.sh"
 
