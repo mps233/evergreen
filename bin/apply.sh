@@ -67,6 +67,25 @@ fi
 
 mkdir -p "$LOG_DIR" "$WATCH_DIR/worktrees" "$WATCH_DIR/reports"
 
+# One apply round at a time: two rounds share the same Apply session and the
+# same apply-slots/active.json, so the later one would steal the earlier one's
+# worktree binding mid-run.
+APPLY_LOCK="$UW_RUNTIME_ROOT/locks/apply.lock"
+mkdir -p "$(dirname "$APPLY_LOCK")"
+if [[ $DRY_RUN -ne 1 ]]; then
+  if ! mkdir "$APPLY_LOCK" 2>/dev/null; then
+    LOCK_PID="$(cat "$APPLY_LOCK/pid" 2>/dev/null || true)"
+    if [[ -n "$LOCK_PID" ]] && kill -0 "$LOCK_PID" 2>/dev/null; then
+      log "已有 apply 在跑（pid ${LOCK_PID}），本轮退出"
+      exit 0
+    fi
+    rm -rf "$APPLY_LOCK"
+    mkdir "$APPLY_LOCK" 2>/dev/null || { log "无法取得 apply 锁"; exit 1; }
+  fi
+  printf '%s\n' "$" > "$APPLY_LOCK/pid"
+  trap 'rm -rf "$APPLY_LOCK"' EXIT
+fi
+
 require_state || exit 1
 [[ "$(jq -r '.enabled' "$STATE")" == "true" ]] || { log "已停用，退出"; exit 0; }
 if [[ "$(jq -r '.autoApply // false' "$STATE")" != "true" ]]; then

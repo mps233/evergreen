@@ -141,24 +141,24 @@ uw_session_ensure() {
 }
 
 # uw_session_prompt <address> <prompt> [timeout seconds]
-# Types the prompt into the session and waits for the turn to finish. A session
-# that finished a turn reports `done`, not `idle`, so readiness is checked here
-# and the text is sent plainly; `send --if idle` would refuse every later round.
+# Waits for the session to be free, types the prompt, and waits out the turn.
+# Never types into a working session: Claude would queue the text behind the
+# running turn, and a second apply dispatch would then rebind the guard while
+# the first one is still editing.
 uw_session_prompt() {
-  local addr="$1" prompt="$2" timeout_s="${3:-7200}" i status
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  local addr="$1" prompt="$2" timeout_s="${3:-7200}" waited=0 status
+  while (( waited < timeout_s )); do
     status="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.status.state // empty' 2>/dev/null || true)"
-    if [[ "$status" == "working" ]]; then
-      "$UW_HERDR_CORE" wait "$addr" --timeout 600 >/dev/null 2>&1 || true
-      continue
+    if [[ "$status" != "working" ]]; then
+      if "$UW_HERDR_CORE" send "$addr" "$prompt" >/dev/null 2>&1; then
+        "$UW_HERDR_CORE" wait "$addr" --timeout "$timeout_s" >/dev/null 2>&1
+        return $?
+      fi
     fi
-    if "$UW_HERDR_CORE" send "$addr" "$prompt" >/dev/null 2>&1; then
-      "$UW_HERDR_CORE" wait "$addr" --timeout "$timeout_s" >/dev/null 2>&1
-      return $?
-    fi
-    sleep 3
+    "$UW_HERDR_CORE" wait "$addr" --timeout 120 >/dev/null 2>&1 || true
+    waited=$((waited + 120))
   done
-  printf 'session %s: prompt rejected\n' "$addr" >&2
+  printf 'session %s: still busy or prompt rejected\n' "$addr" >&2
   return 1
 }
 
