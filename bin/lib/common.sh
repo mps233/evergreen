@@ -116,16 +116,28 @@ latest_report() {
 review_tsv() {
   local report="$1"
   [[ -f "$report" ]] || return 0
-  awk '
-    /^### / && /\| review \|/ {
-      line = $0; sub(/^###[ \t]+/, "", line);
-      n = split(line, a, /[ \t]+/);
-      target = a[1]; version = "";
-      for (i = 2; i <= n; i++) if (a[i] == "→") { version = a[i + 1]; break }
-      if (version == "") version = a[3];
-      print target "\t" version "\t" line;
-    }
-  ' "$report"
+  # Python: BSD awk cannot split the Chinese parentheses in report headings.
+  python3 - "$report" <<'PY'
+import re, sys
+for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+    line = line.rstrip('\n')
+    if not line.startswith('### ') or '| review |' not in line:
+        continue
+    body = line[4:].strip()
+    target = body.split()[0]
+    version = ''
+    # The new version is the last parenthesised x.y.z ("… → c0ba7e6（2.4.2）").
+    for inner in re.findall(r'[（(]([^）)]*)[）)]', body):
+        m = re.search(r'[0-9]+(?:\.[0-9]+)+', inner)
+        if m:
+            version = m.group(0)
+    if not version:
+        m = re.search(r'→\s*(\S+)', body)
+        version = m.group(1) if m else ''
+        version = re.sub(r'[（(].*$', '', version)
+        version = version.strip('（）()→—,;')
+    print(f'{target}\t{version}\t{body}')
+PY
 }
 
 # Latest proposal per target across all proposal files:
