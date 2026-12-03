@@ -93,7 +93,7 @@ prompt_for() {
     "${append:+- 项目补充指令：$append}" "$WATCH_DIR/reports/decisions-proposed-$TODAY-$gid.md"
 }
 
-log "=== upstream watch ${TODAY}（${#GROUP_IDS[@]} 组并行，dry-run=${DRY_RUN}） ==="
+log "=== upstream watch ${TODAY}（${#GROUP_IDS[@]} 组，会话内串行，dry-run=${DRY_RUN}） ==="
 
 if [[ $DRY_RUN -eq 1 ]]; then
   for GID in "${GROUP_IDS[@]}"; do
@@ -200,7 +200,7 @@ REPORT="$WATCH_DIR/reports/$TODAY.md"
 {
   echo "# 上游更新报告 $TODAY"
   echo
-  echo "**本轮**：${#GROUP_IDS[@]} 组并行，共 $(jq '[.[]|length]|add' "$GROUPS_FILE") 个 target。"
+  echo "**本轮**：${#GROUP_IDS[@]} 组（会话内串行），共 $(jq '[.[]|length]|add' "$GROUPS_FILE") 个 target。"
   echo
   for GID in "${GROUP_IDS[@]}"; do
     f="$WATCH_DIR/reports/$TODAY-$GID.md"
