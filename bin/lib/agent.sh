@@ -98,13 +98,21 @@ uw_agent_parent() {
     sleep 2
   done
 
-  # Name it, and give it one turn so Claude writes the session file Alma reads.
-  "$UW_HERDR_CORE" send "$addr" "/rename $label" >/dev/null 2>&1 || true
+  # One turn so Claude writes the session file Alma reads. The title comes after
+  # it: a /rename sent before the TUI is ready is dropped, and the first message
+  # would otherwise become the name.
   "$UW_HERDR_CORE" send "$addr" "Reply OK only." >/dev/null 2>&1 || true
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     state="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.status.state // empty' 2>/dev/null || true)"
     [[ "$state" == "done" || "$state" == "idle" ]] && break
     sleep 2
+  done
+  local title=""
+  for i in 1 2 3; do
+    "$UW_HERDR_CORE" send "$addr" "/rename $label" >/dev/null 2>&1 || true
+    sleep 2
+    title="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.title // empty' 2>/dev/null || true)"
+    [[ "$title" == "$label" ]] && break
   done
 
   # Label it ourselves as well: Alma's scan can lag, and this is its own format.
