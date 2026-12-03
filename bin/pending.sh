@@ -27,6 +27,7 @@ show_review() {
   # A proposal for a target that left the watchlist is obsolete, not pending.
   target_known "$target" || return 0
   decision_exists "$target" "$version" && return 0
+  decision_seen_any "$target" "$version" && return 0
   grep -qF "${target}|${version}" "$seen" 2>/dev/null && return 0
   printf '%s|%s\n' "$target" "$version" >> "$seen"
   printf '  - %s %s\n' "$target" "$version"

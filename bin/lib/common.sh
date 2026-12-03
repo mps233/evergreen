@@ -100,6 +100,16 @@ latest_decision_tsv() {
   ' "$DECISIONS" 2>/dev/null | sort
 }
 
+# Any recorded decision for this exact target and version, even if a later
+# decision names a different version: an old proposal must not resurface as
+# pending once its version has been decided.
+decision_seen_any() {
+  local target="$1" version="$2"
+  local file="${DECISIONS:-$UW_DECISIONS}"
+  [[ -n "$file" && -f "$file" ]] || return 1
+  grep -qF "| $target | $version |" "$file" 2>/dev/null
+}
+
 decision_exists() {
   local target="$1" version="$2"
   latest_decision_tsv | awk -F'\t' -v t="$target" -v v="$version" '
