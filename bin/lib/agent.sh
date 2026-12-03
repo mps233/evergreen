@@ -141,6 +141,20 @@ uw_agent_launch() {
     printf 'agent %s: no address in %s\n' "$name" "$out" >&2
     return 1
   fi
+
+  # Alma lists a terminal by its labels, not by its parent link, so a child
+  # without them is invisible while it works. Carry the module session's labels
+  # so the running agent shows up inside that session.
+  local parent_rec session space fg
+  parent_rec="$("$UW_HERDR_CORE" get "$parent" 2>/dev/null || true)"
+  session="$(printf '%s' "$parent_rec" | jq -r '.labels["alma.session"] // empty' 2>/dev/null || true)"
+  space="$(printf '%s' "$parent_rec" | jq -r '.labels["herdr.space"] // empty' 2>/dev/null || true)"
+  fg="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.foreground.pid // empty' 2>/dev/null || true)"
+  if [[ -n "$session" && -n "$fg" ]]; then
+    local carry=("--label" "alma.session=$session" "--label" "alma.session.fg=$fg")
+    [[ -n "$space" ]] && carry+=("--label" "herdr.space=$space")
+    "$UW_HERDR_CORE" label "$addr" "${carry[@]}" >/dev/null 2>&1 || true
+  fi
   # The TUI needs a moment before it takes text; `--if idle` covers the rest.
   local attempt
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
