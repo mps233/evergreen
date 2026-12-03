@@ -29,7 +29,10 @@ fi
 if [[ -z "$UW_REX" ]]; then
   UW_REX="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
 fi
-UW_REX_STATE="${UW_REX_STATE:-$UW_RUNTIME_ROOT/rex-sessions.json}"
+# Resolved on use: the profile is loaded after this file is sourced.
+uw_rex_state_file() {
+  printf '%s\n' "${UW_REX_STATE:-${UW_RUNTIME_ROOT:-}/rex-sessions.json}"
+}
 
 uw_agent_available() {
   command -v "$UW_REX" >/dev/null 2>&1 || return 1
@@ -44,23 +47,25 @@ uw_rex_slug() {
 # uw_rex_state_get <slug> <field>
 uw_rex_state_get() {
   local slug="$1" field="$2"
-  [[ -f "$UW_REX_STATE" ]] || return 0
-  jq -r --arg s "$slug" --arg f "$field" '.[$s][$f] // empty' "$UW_REX_STATE" 2>/dev/null || true
+  local file; file="$(uw_rex_state_file)"
+  [[ -f "$file" ]] || return 0
+  jq -r --arg s "$slug" --arg f "$field" '.[$s][$f] // empty' "$file" 2>/dev/null || true
 }
 
 # uw_rex_state_put <slug> <session_id> <block_id> <label>
 uw_rex_state_put() {
-  local slug="$1" sid="$2" bid="$3" label="$4" tmp
-  mkdir -p "$(dirname "$UW_REX_STATE")"
-  tmp="$UW_REX_STATE.tmp.$$"
-  if [[ -f "$UW_REX_STATE" ]]; then
+  local slug="$1" sid="$2" bid="$3" label="$4" tmp file
+  file="$(uw_rex_state_file)"
+  mkdir -p "$(dirname "$file")"
+  tmp="$file.tmp.$"
+  if [[ -f "$file" ]]; then
     jq --arg s "$slug" --arg sid "$sid" --arg bid "$bid" --arg l "$label" \
-      '.[$s] = {session_id: $sid, block_id: $bid, label: $l}' "$UW_REX_STATE" > "$tmp" 2>/dev/null
+      '.[$s] = {session_id: $sid, block_id: $bid, label: $l}' "$file" > "$tmp" 2>/dev/null
   else
     jq -n --arg s "$slug" --arg sid "$sid" --arg bid "$bid" --arg l "$label" \
       '{($s): {session_id: $sid, block_id: $bid, label: $l}}' > "$tmp" 2>/dev/null
   fi
-  [[ -s "$tmp" ]] && chmod 600 "$tmp" && mv "$tmp" "$UW_REX_STATE"
+  [[ -s "$tmp" ]] && chmod 600 "$tmp" && mv "$tmp" "$file"
 }
 
 # uw_rex_block_alive <block_id>
