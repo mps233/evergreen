@@ -466,6 +466,30 @@ EOF
 )"
 [[ "$got" == "deny" ]] && pass || bad "curl -F should stay denied (got ${got:-none})"
 
+# ------------------------- one Apply session: the batch comes from active.json
+# A single session runs every batch, so the process env cannot name the
+# worktree; the launcher writes apply-slots/active.json instead.
+SLOTS="$UP_ROOT/runtime/apply-slots"
+mkdir -p "$SLOTS"
+cat > "$SLOTS/front.json" <<EOF
+{"worktree":"$WT","branch":"upstream-watch/front-20261203-120000","batch":"front","stamp":"20261203-120000"}
+EOF
+printf '{"slot":"front"}\n' > "$SLOTS/active.json"
+for spec in \
+  "git -C $WT status:allow" \
+  "git -C /tmp status:deny"; do
+  cmd="${spec%:*}"
+  want="${spec##*:}"
+  got="$(env UPSTREAM_WATCH_PROFILE="$UP_ROOT/project.json" \
+    CLAUDE_CODE_SHELL_PREFIX="$UP_ROOT/runtime/generated/sandbox/sandbox-prefix.sh" \
+    node "$TOOL_ROOT/hooks/apply-guard.cjs" <<EOF 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "ERR"' 2>/dev/null
+{"tool_name":"Bash","tool_input":{"command":"$cmd"}}
+EOF
+)"
+  if [[ "$got" == "$want" ]]; then pass; else bad "active.json guard $cmd: want $want got ${got:-none}"; fi
+done
+rm -f "$SLOTS/active.json"
+
 # ------------------------------- apply merges its own verified batch
 # With autoMergeAfterApply=true and an empty visualHold, a successful apply must
 # reach merge.sh without any human step.
