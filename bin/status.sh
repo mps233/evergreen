@@ -187,9 +187,19 @@ if (( CACHE_MB > 2048 )); then
   warn "沙箱 cache 已超过 2G（${CACHE_MB}MB），可手动清理 cache/"
 fi
 
+# --- agent runtime ----------------------------------------------------------
+CORE_BIN="${UW_HERDR_CORE:-$HOME/.local/bin/herdr-core}"
+if [[ ! -x "$CORE_BIN" ]]; then
+  fail 'herdr-core 不可用：巡检/实施无法启动'
+elif ! "$CORE_BIN" server status >/dev/null 2>&1; then
+  fail 'herdr-core 服务未运行：巡检/实施无法启动'
+else
+  ok "agent runtime：herdr-core $("$CORE_BIN" --version 2>/dev/null | head -1)"
+fi
+
 # --- notification channel ---------------------------------------------------
 if ! command -v herdr >/dev/null 2>&1; then
-  fail 'herdr 不可用：巡检/实施无法启动'
+  info 'herdr CLI 不可用：通知走 osascript 兜底'
 else
   if grep -q '"reason":"disabled"' "$WATCH_DIR"/logs/*.log 2>/dev/null; then
     if command -v osascript >/dev/null 2>&1; then

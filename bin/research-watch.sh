@@ -6,6 +6,8 @@ set -euo pipefail
 TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 # shellcheck source=bin/lib/context.sh
 source "$TOOL_ROOT/bin/lib/context.sh"
+# shellcheck source=bin/lib/agent.sh
+source "$TOOL_ROOT/bin/lib/agent.sh"
 uw_load_profile
 uw_ensure_runtime
 ROOT="$UW_PROJECT_ROOT"
@@ -60,53 +62,14 @@ TAB_LABEL="$(uw_cfg .herdr.tabs.research)"
 AGENT="$(uw_cfg .herdr.agentPrefix)-research"
 SETTINGS="$UW_GENERATED/settings/research-settings.json"
 
-WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
-  '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"
-[[ -n "$WS_ID" ]] || { log "ERROR: 找不到 workspace $WORKSPACE_LABEL"; exit 1; }
-
-TAB_ID="$(herdr tab list --workspace "$WS_ID" | jq -r --arg label "$TAB_LABEL" \
-  '.result.tabs[] | select(.label==$label) | .tab_id' | head -1)"
-if [[ -z "$TAB_ID" ]]; then
-  if [[ $DRY_RUN -eq 1 ]]; then
-    log "DRY: 会创建 tab $TAB_LABEL"
-    TAB_ID="DRY"
-  else
-    TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" --label "$TAB_LABEL" --no-focus)"
-    TAB_ID="$(printf '%s' "$TAB_JSON" | jq -r '.result.tab.tab_id')"
-  fi
-fi
-log "tab=$TAB_ID"
-
 if [[ $DRY_RUN -eq 1 ]]; then
-  printf '  · 焦点 %s，agent %s，报告写到 %s\n' "$FOCUS" "$AGENT" "$REPORT"
+  printf '  · 使用 agent %s，焦点 %s，报告写到 %s\n' "$AGENT" "$FOCUS" "$REPORT"
   exit 0
 fi
 
-PANE="$(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
-  '.result.panes[] | select(.tab_id==$tab) | .pane_id' | head -1)"
-[[ -n "$PANE" ]] || { log "ERROR: tab $TAB_ID 没有 pane"; exit 1; }
-
-AGENT_STATUS="$(herdr agent get "$AGENT" 2>/dev/null | jq -r '.result.agent.agent_status // empty' || true)"
-if [[ "$AGENT_STATUS" == "working" ]]; then
-  log "上一轮研究还在跑，跳过本轮"
-  exit 0
-fi
-if [[ "$AGENT_STATUS" == "blocked" ]]; then
-  log "研究 agent 卡在权限对话框，跳过本轮"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "技术研究需要处理" --body "打开 $TAB_LABEL" --sound request || true
-  exit 0
-fi
-
-if [[ -z "$AGENT_STATUS" ]]; then
-  if ! herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
-    --permission-mode dontAsk \
-    --settings "$SETTINGS" \
-    --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1; then
-    log "ERROR: 启动 $AGENT 失败"
-    exit 1
-  fi
-  sleep 3
-fi
+uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
+PARENT="$(uw_agent_parent "$TAB_LABEL" "$ROOT")" || { log "ERROR: 无法创建主会话 $TAB_LABEL"; exit 1; }
+log "主会话 $TAB_LABEL=$PARENT"
 
 APPEND_PROMPT="$(uw_cfg '.modules.research.appendPrompt // ""')"
 if [[ -n "$APPEND_PROMPT" && "$APPEND_PROMPT" != /* ]]; then APPEND_PROMPT="$UW_PROFILE_HOME/$APPEND_PROMPT"; fi
@@ -120,10 +83,15 @@ ${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 先读完整 prompts/research.md，再执行；只读，只写研究报告/状态；不安装、不改代码。
 "
 RUN_STATUS=ok
-if ! herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 1800000 >>"$LOG" 2>&1; then
+ADDR="$(uw_agent_launch "$PARENT" "$AGENT" "$ROOT" "$PROMPT" \
+  --settings "$SETTINGS" \
+  --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
+  || { log "ERROR: 启动 $AGENT 失败"; exit 1; }
+if ! uw_agent_wait "$ADDR" 1800; then
   log "研究 agent 结束但状态非 done"
   RUN_STATUS=partial
 fi
+uw_agent_tail "$ADDR" "$LOG"
 
 if [[ ! -f "$REPORT" ]]; then
   REPORT="$(ls -t "$WATCH_DIR"/reports/research-*.md 2>/dev/null | head -1 || true)"

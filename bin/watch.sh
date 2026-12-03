@@ -6,6 +6,8 @@ set -euo pipefail
 TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 # shellcheck source=bin/lib/context.sh
 source "$TOOL_ROOT/bin/lib/context.sh"
+# shellcheck source=bin/lib/agent.sh
+source "$TOOL_ROOT/bin/lib/agent.sh"
 uw_load_profile
 uw_ensure_runtime
 ROOT="$UW_PROJECT_ROOT"
@@ -127,9 +129,13 @@ else
 fi
 python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >> "$LOG" 2>&1 || log "WARN: installed 同步失败"
 
-WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
-  '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"
-[[ -n "$WS_ID" ]] || { log "ERROR: 找不到 workspace $WORKSPACE_LABEL"; exit 1; }
+# herdr-core has no tabs or panes: each group runs as a terminal that `--rm`
+# deletes when its program exits, so a round leaves nothing behind in the
+# session list. The address it returns is how the prompt and the wait reach it.
+uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
+PARENT="$(uw_agent_parent "$TAB_LABEL" "$ROOT")" \
+  || { log "ERROR: 无法创建主会话 $TAB_LABEL"; exit 1; }
+log "主会话 $TAB_LABEL=$PARENT"
 
 # 同一天手动重跑时，旧的分组报告会让下面的“文件存在”轮询立刻结束。
 # 先归档今天已有的分组报告，确保本轮等到各 agent 新写出的文件。
@@ -142,130 +148,51 @@ for GID in "${GROUP_IDS[@]}"; do
     log "归档旧分组报告 $GID"
   fi
 done
-TAB_ID="$(herdr tab list --workspace "$WS_ID" | jq -r --arg label "$TAB_LABEL" \
-  '.result.tabs[] | select(.label==$label) | .tab_id' | head -1)"
-if [[ -z "$TAB_ID" ]]; then
-  TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" \
-    --label "$TAB_LABEL" --no-focus)"
-  TAB_ID="$(printf '%s' "$TAB_JSON" | jq -r '.result.tab.tab_id')"
-fi
-log "tab=$TAB_ID"
 
-BASE_PANE="$(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
-  '.result.panes[] | select(.tab_id==$tab) | .pane_id' | head -1)"
-[[ -n "$BASE_PANE" ]] || { log "ERROR: tab 里没有 pane"; exit 1; }
-
-# 1. 确保每组 agent 存在（复用已有 agent；缺的找空闲 shell 或切分 pane）
+# 1. 并行启动各组 agent；每个返回自己的终端地址。
+declare -A AGENT_ADDR=()
 RUN_GROUPS=()
+SUB_DIR="$WATCH_DIR/partials/$TODAY-$$"
+mkdir -p "$SUB_DIR"
+LAUNCH_PIDS=()
 for GID in "${GROUP_IDS[@]}"; do
-  AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
-  if herdr agent get "$AGENT" >/dev/null 2>&1; then
-    AGENT_STATUS="$(herdr agent get "$AGENT" 2>/dev/null | jq -r '.result.agent.agent_status // empty' || true)"
-    if [[ "$AGENT_STATUS" == "working" || "$AGENT_STATUS" == "blocked" ]]; then
-      log "WARN: ${AGENT} 状态 ${AGENT_STATUS}，跳过该组"
-      continue
-    fi
-  else
-    PANE="$(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
-      '.result.panes[] | select(.tab_id==$tab and (.agent==null)) | .pane_id' | head -1)"
-    if [[ -z "$PANE" ]]; then
-      SPLIT_JSON="$(herdr pane split "$BASE_PANE" --direction down --cwd "$ROOT" --no-focus)"
-      PANE="$(printf '%s' "$SPLIT_JSON" | jq -r '.result.pane.pane_id')"
-    fi
-    log "启动 ${AGENT}（pane=${PANE}）"
-    STARTED=0
-    for attempt in 1 2 3; do
-      if herdr agent start "$AGENT" --kind claude --pane "$PANE" --timeout 300000 -- \
-        --permission-mode dontAsk \
-        --settings "$SETTINGS" \
-        --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1; then
-        STARTED=1
-        break
-      fi
-      log "WARN: 启动 $AGENT 失败（第 ${attempt} 次）"
-      sleep 5
-    done
-    if (( STARTED == 0 )); then
-      log "ERROR: 启动 $AGENT 失败，跳过该组"
-      continue
-    fi
-  fi
-  RUN_GROUPS+=("$GID")
-done
-
-# 等一下，避免刚启动的 TUI 吞掉第一条 prompt
-sleep 3
-
-for GID in "${GROUP_IDS[@]}"; do
-  AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
-  PANE_ID="$(herdr agent get "$AGENT" 2>/dev/null | jq -r '.result.agent.pane_id // empty' || true)"
-  [[ -n "$PANE_ID" ]] || continue
-  LABEL="$(jq -r --arg g "$GID" '.herdr.groupDisplayNames[$g] // $g' "$UW_PROFILE_JSON")"
-  herdr pane rename "$PANE_ID" "$LABEL" >>"$LOG" 2>&1 || true
-  herdr pane report-metadata "$PANE_ID" --source herdr:claude --title "$LABEL" --display-agent "$LABEL" --token "topic=$LABEL" >>"$LOG" 2>&1 || true
-  # The mobile session list follows the terminal title, not the pane label.
-  # Claude Code's /rename updates that title in place without running a turn.
-  herdr agent prompt "$AGENT" "/rename $LABEL" >>"$LOG" 2>&1 || true
-done
-
-# 清掉本 tab 里历史遗留的空 shell pane；只有 profile 允许时才做（默认关闭，
-# 避免关掉不是本工具创建的 pane）。
-if [[ "$(uw_cfg 'if .herdr.closeUnusedPanes == null then false else .herdr.closeUnusedPanes end')" == "true" ]]; then
-while IFS= read -r pane; do
-  [[ -n "$pane" ]] || continue
-  herdr pane close "$pane" >>"$LOG" 2>&1 || true
-done < <(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
-  '.result.panes[] | select(.tab_id==$tab and .agent==null) | .pane_id')
-fi
-
-# 2. 并行提交 prompt（不等待；失败重试一次）
-SUBMIT_PIDS=()
-for GID in "${RUN_GROUPS[@]}"; do
-  AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
-  TARGETS="$(jq -r --arg g "$GID" '.[$g] | join("、")' "$GROUPS_FILE")"
-  PARTIAL="$WATCH_DIR/reports/$TODAY-$GID.md"
-  # 长指令不再塞进会话；agent 自己读文件，首条消息只带本轮参数。
-  APPEND_PROMPT="$(uw_cfg '.modules.watch.appendPrompt // ""')"
-  PROMPT="$(prompt_for "$GID" "$TARGETS" "$PARTIAL" "$APPEND_PROMPT")"
-
   (
-    if ! herdr agent prompt "$AGENT" "$PROMPT" >>"$LOG" 2>&1; then
-      sleep 3
-      herdr agent prompt "$AGENT" "$PROMPT" >>"$LOG" 2>&1
+    AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
+    TARGETS="$(jq -r --arg g "$GID" '.[$g] | join("、")' "$GROUPS_FILE")"
+    PARTIAL="$WATCH_DIR/reports/$TODAY-$GID.md"
+    APPEND_PROMPT="$(uw_cfg '.modules.watch.appendPrompt // ""')"
+    PROMPT="$(prompt_for "$GID" "$TARGETS" "$PARTIAL" "$APPEND_PROMPT")"
+    if ADDR="$(uw_agent_launch "$PARENT" "$AGENT" "$ROOT" "$PROMPT" \
+        --settings "$SETTINGS" \
+        --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")"; then
+      printf '%s\t%s\n' "$GID" "$ADDR" > "$SUB_DIR/$GID.addr"
+      log "启动 ${AGENT}（${ADDR}）"
+    else
+      log "ERROR: 启动 $AGENT 失败"
     fi
   ) &
-  SUBMIT_PIDS+=($!)
+  LAUNCH_PIDS+=($!)
 done
-for pid in "${SUBMIT_PIDS[@]}"; do wait "$pid" || log "WARN: 有一条 prompt 提交失败"; done
-log "prompt 全部提交"
+for pid in "${LAUNCH_PIDS[@]}"; do wait "$pid" || true; done
 
-# 3. 轮询各组分片报告；最多等 70 分钟。
-# 文件存在还不够：要求骨架段落已出现且文件大小在两次轮询间稳定，避免读到半成品。
-declare -A REPORT_SIZE=()
-report_ready() {
-  local f="$1" gid="$2" size prev
-  [[ -s "$f" ]] || return 1
-  grep -q '\*\*本轮\*\*' "$f" || return 1
-  grep -q '## 观察中' "$f" || return 1
-  size="$(stat -f %z "$f" 2>/dev/null || echo 0)"
-  prev="${REPORT_SIZE[$gid]:-}"
-  REPORT_SIZE[$gid]="$size"
-  [[ -n "$prev" && "$prev" == "$size" ]]
-}
-
-DEADLINE=$((SECONDS + 4200))
-while :; do
-  MISSING=0
-  for GID in "${RUN_GROUPS[@]}"; do
-    report_ready "$WATCH_DIR/reports/$TODAY-$GID.md" "$GID" || MISSING=$((MISSING + 1))
-  done
-  (( MISSING == 0 )) && break
-  if (( SECONDS > DEADLINE )); then
-    log "等待超时，仍有 $MISSING 组未产出"
-    break
-  fi
-  sleep 15
+for f in "$SUB_DIR"/*.addr; do
+  [[ -f "$f" ]] || continue
+  IFS=$'\t' read -r GID ADDR < "$f"
+  AGENT_ADDR["$GID"]="$ADDR"
+  RUN_GROUPS+=("$GID")
 done
+log "prompt 全部提交（${#RUN_GROUPS[@]}/${#GROUP_IDS[@]} 组）"
+
+# 3. 等各组 agent 结束；每个都带 --rm，终端不会留在会话列表里。
+WAIT_PIDS=()
+for GID in "${RUN_GROUPS[@]}"; do
+  (
+    uw_agent_wait "${AGENT_ADDR[$GID]}" 4200 || true
+    uw_agent_tail "${AGENT_ADDR[$GID]}" "$LOG" || true
+  ) &
+  WAIT_PIDS+=($!)
+done
+for pid in "${WAIT_PIDS[@]}"; do wait "$pid" || true; done
 log "分组结束"
 
 # 4. 校验基本报告骨架；缺段落时明确告警，避免“看起来跑完但格式丢失”。
@@ -316,9 +243,9 @@ REPORT="$WATCH_DIR/reports/$TODAY.md"
   done
 } > "$REPORT"
 
-jq --arg ts "$STAMP" --arg tab "$TAB_ID" --arg report "$TODAY.md" --arg status "$WATCH_STATUS" \
+jq --arg ts "$STAMP" --arg session "${PARENT:-}" --arg report "$TODAY.md" --arg status "$WATCH_STATUS" \
   --argjson groupsOk "$(( ${#GROUP_IDS[@]} - BAD_GROUPS ))" --argjson groupsTotal "${#GROUP_IDS[@]}" \
-  '.lastRun = {startedAt: $ts, status: $status, tab: $tab, report: $report, groupsOk: $groupsOk, groupsTotal: $groupsTotal}' \
+  '.lastRun = {startedAt: $ts, status: $status, session: $session, report: $report, groupsOk: $groupsOk, groupsTotal: $groupsTotal}' \
   "$STATE" > "$STATE.tmp"
 if ! jq -e . "$STATE.tmp" >/dev/null 2>&1; then
   log "ERROR: state.json 序列化失败，保留原文件"

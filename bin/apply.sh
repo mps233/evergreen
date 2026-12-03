@@ -7,6 +7,8 @@ set -euo pipefail
 TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 # shellcheck source=bin/lib/context.sh
 source "$TOOL_ROOT/bin/lib/context.sh"
+# shellcheck source=bin/lib/agent.sh
+source "$TOOL_ROOT/bin/lib/agent.sh"
 uw_load_profile
 uw_ensure_runtime
 ROOT="$UW_PROJECT_ROOT"
@@ -253,45 +255,13 @@ CONCURRENCY="$(uw_cfg '.modules.apply.maxParallel // empty' 2>/dev/null || true)
 MAX_TURNS="$(uw_cfg '.budgets.apply.maxTurns // .herdr.applyMaxTurns // 150')"
 MAX_BUDGET="$(uw_cfg '.budgets.apply.maxBudgetUsd // .herdr.applyMaxBudgetUsd // 6')"
 
-WS_ID="$(herdr workspace list | jq -r --arg label "$WORKSPACE_LABEL" \
-  '.result.workspaces[] | select(.label==$label) | .workspace_id' | head -1)"
-[[ -n "$WS_ID" ]] || { log "ERROR: 找不到 workspace"; exit 1; }
-
-TAB_ID="$(herdr tab list --workspace "$WS_ID" | jq -r --arg label "$APPLY_TAB" \
-  '.result.tabs[] | select(.label==$label) | .tab_id' | head -1)"
-
-# No tab with that label: an agent from an earlier round may still be alive in
-# one. Reuse its tab instead of opening another — every new tab leaves a closed
-# session behind in the UI, and a run of them is just noise. A tab is only
-# created when no apply agent exists at all.
-if [[ -z "$TAB_ID" ]]; then
-  for B in "${BATCHES[@]}"; do
-    probe_agent="$(uw_cfg .herdr.applyAgentPrefix)-${B%%|*}"
-    probe_tab="$(herdr agent get "$probe_agent" 2>/dev/null | jq -r '.result.agent.tab_id // empty' || true)"
-    if [[ -n "$probe_tab" ]] && herdr tab list --workspace "$WS_ID" 2>/dev/null \
-        | jq -e --arg t "$probe_tab" '.result.tabs[] | select(.tab_id==$t)' >/dev/null 2>&1; then
-      TAB_ID="$probe_tab"
-      log "复用已有 apply tab（${probe_agent}）：$TAB_ID"
-      break
-    fi
-  done
-fi
-
-if [[ -z "$TAB_ID" ]]; then
-  if [[ $DRY_RUN -eq 1 ]]; then
-    log "DRY: 会创建 tab $APPLY_TAB"
-    TAB_ID="DRY"
-  else
-    TAB_JSON="$(herdr tab create --workspace "$WS_ID" --cwd "$ROOT" --label "$APPLY_TAB" --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --env "HERDR_ENV=0" --no-focus)"
-    TAB_ID="$(printf '%s' "$TAB_JSON" | jq -r '.result.tab.tab_id')"
-  fi
-fi
-log "tab=$TAB_ID"
-
-BASE_PANE="$(herdr pane list --workspace "$WS_ID" | jq -r --arg tab "$TAB_ID" \
-  '.result.panes[] | select(.tab_id==$tab) | .pane_id' | head -1)"
-[[ -n "$BASE_PANE" ]] || { log "ERROR: apply tab 里没有 pane"; exit 1; }
-log "base pane=$BASE_PANE"
+# herdr-core runs each batch in a terminal that `--rm` deletes when its program
+# exits, so no tab, pane or agent record survives the round. The environment the
+# guard needs travels on the command line instead of a pane's --env.
+uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
+PARENT="$(uw_agent_parent "$APPLY_TAB" "$ROOT")" \
+  || { log "ERROR: 无法创建主会话 $APPLY_TAB"; exit 1; }
+log "主会话 $APPLY_TAB=$PARENT"
 
 PIDS=()
 for idx in "${!BATCHES[@]}"; do
@@ -309,51 +279,10 @@ for idx in "${!BATCHES[@]}"; do
     case "$BATCH_NAME" in
       *[!A-Za-z0-9._-]*) log "ERROR: 批次名含非法字符：$BATCH_NAME"; exit 1 ;;
     esac
-    if herdr agent get "$AGENT" >/dev/null 2>&1; then
-      AGENT_STATUS="$(herdr agent get "$AGENT" 2>/dev/null | jq -r '.result.agent.agent_status // empty' || true)"
-      if [[ "$AGENT_STATUS" == "working" || "$AGENT_STATUS" == "blocked" ]]; then
-        log "WARN: ${AGENT} 状态 ${AGENT_STATUS}，跳过批次 ${BATCH_NAME}"
-        exit 1
-      fi
-    fi
-
     jq -n --arg wt "$WT" --arg br "$BRANCH" --arg batch "$BATCH_NAME" --arg stamp "$STAMP_SAFE" \
       '{worktree: $wt, branch: $br, batch: $batch, stamp: $stamp}' > "$SLOT_FILE.tmp"
     chmod 600 "$SLOT_FILE.tmp"
     mv "$SLOT_FILE.tmp" "$SLOT_FILE"
-
-    if ! herdr agent get "$AGENT" >/dev/null 2>&1; then
-      STARTED=0
-      for attempt in 1 2 3; do
-        # 只启动带 CLAUDE_CODE_SHELL_PREFIX 的新 pane；不要复用旧的无 env pane。
-        SPLIT_JSON="$(herdr pane split "$BASE_PANE" --direction down --cwd "$ROOT" \
-          --env "CLAUDE_CODE_SHELL_PREFIX=$SANDBOX_PREFIX" --env "UW_APPLY_WORKTREE=$WT" \
-          --env "UW_APPLY_SLOT=$BATCH_NAME" --env "UW_APPLY_BRANCH=$BRANCH" \
-          --env "UPSTREAM_WATCH_PROJECT=$UW_SLUG" --env "HERDR_ENV=0" --no-focus 2>/dev/null || true)"
-        NEW_PANE="$(printf '%s' "$SPLIT_JSON" | jq -r '.result.pane.pane_id // empty' 2>/dev/null || true)"
-        if [[ -n "$NEW_PANE" ]]; then
-          if herdr agent start "$AGENT" --kind claude --pane "$NEW_PANE" --timeout 300000 -- \
-            --permission-mode dontAsk \
-            --settings "$SETTINGS" \
-            --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
-            --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" >>"$LOG" 2>&1; then
-            STARTED=1
-            break
-          fi
-        fi
-        sleep 5
-      done
-      if [[ $STARTED -eq 0 ]]; then
-        log "ERROR: 无法启动 ${AGENT}，跳过该批次"
-        exit 1
-      fi
-    fi
-
-    # Wait for the TUI to become ready before submitting; a fresh pane can
-    # otherwise reject the first prompt (herdr agent_prompt_stalled).
-    if ! herdr agent wait "$AGENT" --until idle --timeout 90000 >/dev/null 2>&1; then
-      log "WARN: $AGENT 未在 90s 内进入 idle，仍尝试提交 prompt"
-    fi
 
     APPEND_PROMPT="$(uw_cfg '.modules.apply.appendPrompt // ""')"
 PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/apply.md。本轮参数：
@@ -373,11 +302,21 @@ ${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 先读完整 prompts/apply.md，再执行；只在 worktree 改代码，不碰主工作区/${BASE}，不改 profile 的受保护路径。
 "
 
-    if herdr agent prompt "$AGENT" "$PROMPT" --wait --timeout 7200000 >>"$LOG" 2>&1; then
+    ADDR="$(CLAUDE_CODE_SHELL_PREFIX="$SANDBOX_PREFIX" \
+      UW_APPLY_WORKTREE="$WT" UW_APPLY_SLOT="$BATCH_NAME" UW_APPLY_BRANCH="$BRANCH" \
+      UPSTREAM_WATCH_PROJECT="$UW_SLUG" HERDR_ENV=0 \
+      uw_agent_launch "$PARENT" "$AGENT" "$ROOT" "$PROMPT" \
+        --settings "$SETTINGS" \
+        --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
+        --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
+      || { log "ERROR: 无法启动 ${AGENT}，跳过该批次"; exit 1; }
+
+    if uw_agent_wait "$ADDR" 7200; then
       log "批次 $BATCH_NAME 完成"
     else
       log "批次 $BATCH_NAME 结束但状态非 done"
     fi
+    uw_agent_tail "$ADDR" "$LOG"
   ) &
   PIDS+=($!)
 
@@ -416,8 +355,8 @@ for B in "${BATCHES[@]}"; do
 done
 
 # 并发流程可能同时写 state.json；失败不应让调用方误判“实施失败”并重派。
-if jq --arg ts "$STAMP" --arg tab "$TAB_ID" --arg report "$TODAY-applied-$STAMP_SAFE.md" --arg status "$APPLY_STATUS" \
-  '.lastApplyRun = {startedAt: $ts, status: $status, tab: $tab, report: $report}' \
+if jq --arg ts "$STAMP" --arg session "${PARENT:-}" --arg report "$TODAY-applied-$STAMP_SAFE.md" --arg status "$APPLY_STATUS" \
+  '.lastApplyRun = {startedAt: $ts, status: $status, session: $session, report: $report}' \
   "$STATE" > "$STATE.tmp" 2>>"$LOG" && mv "$STATE.tmp" "$STATE" 2>>"$LOG"; then
   :
 else
