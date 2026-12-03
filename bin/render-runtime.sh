@@ -107,7 +107,7 @@ render_plists() {
   local job enabled expected
   expected="$PLIST_DIR/labels.txt"
   : > "$expected"
-  for job in watch apply activity research status; do
+  for job in watch apply activity research status sessions; do
     enabled="$(jq -r --arg j "$job" '.launchd.jobs[$j].enabled // false' "$UW_PROFILE_JSON")"
     [[ "$enabled" == "true" ]] || { echo "skip launchd/$job (disabled)"; continue; }
     local suffix label script
@@ -121,6 +121,7 @@ render_plists() {
       activity) script="bin/activity-watch.sh" ;;
       research) script="bin/research-watch.sh" ;;
       status)   script="bin/status-watch.sh" ;;
+      sessions) script="bin/ensure-sessions.sh" ;;
       *)        script="" ;;
     esac
     script="$(jq -r --arg j "$job" --arg d "$script" '.launchd.jobs[$j].script // $d' "$UW_PROFILE_JSON")"
