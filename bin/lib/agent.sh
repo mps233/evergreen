@@ -104,7 +104,7 @@ uw_session_ensure() {
   local sess_args
   mapfile -t sess_args < <(uw_claude_session_args "$uuid")
   # The launcher's own session id must not leak in, or the module joins it.
-  "$UW_HERDR_CORE" run --json --bg --keep --name "$slug" --cwd "$cwd" \
+  "$UW_HERDR_CORE" run --json --bg --keep --outlive-parent --name "$slug" --cwd "$cwd" \
     "${label_args[@]}" --no-notify -- /usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
     PATH="$UW_SESSION_PATH" "UPSTREAM_WATCH_PROJECT=${UW_SLUG:-}" HERDR_ENV=0 \
     "$UW_CLAUDE_BIN" "${sess_args[@]}" "$@" >/dev/null 2>&1 || return 1
