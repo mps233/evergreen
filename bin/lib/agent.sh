@@ -25,6 +25,19 @@ uw_agent_available() {
   "$UW_HERDR_CORE" server status >/dev/null 2>&1
 }
 
+# uw_claude_session_args <uuid> -- the flag that starts Claude on that session.
+# `--session-id` refuses an id that already exists, and `run --bg` reports only
+# that the terminal started, not whether the program then died. So decide from
+# Claude's own session files: existing history resumes, a new id is created.
+uw_claude_session_args() {
+  local uuid="$1"
+  if compgen -G "$HOME/.claude/projects/*/$uuid.jsonl" >/dev/null 2>&1; then
+    printf '%s\n' "--resume" "$uuid"
+  else
+    printf '%s\n' "--session-id" "$uuid"
+  fi
+}
+
 # The space label Alma groups sessions under. It must come from a terminal in
 # THIS project: taking the first one on the machine puts the session in whatever
 # workspace happened to be listed first (another project, usually).
@@ -82,12 +95,10 @@ uw_agent_parent() {
   local label_args=()
   [[ -n "$space" ]] && label_args+=("--label" "herdr.space=$space")
 
-  # A session id that already has history is continued, not recreated.
+  local sess_args
+  mapfile -t sess_args < <(uw_claude_session_args "$uuid")
   "$UW_HERDR_CORE" run --json --bg --keep --name "$slug" --cwd "$cwd" \
-    "${label_args[@]}" --no-notify -- "$UW_CLAUDE_BIN" --session-id "$uuid" >/dev/null 2>&1 || {
-    "$UW_HERDR_CORE" run --json --bg --keep --name "$slug" --cwd "$cwd" \
-      "${label_args[@]}" --no-notify -- "$UW_CLAUDE_BIN" --resume "$uuid" >/dev/null 2>&1 || return 1
-  }
+    "${label_args[@]}" --no-notify -- "$UW_CLAUDE_BIN" "${sess_args[@]}" >/dev/null 2>&1 || return 1
 
   addr="$("$UW_HERDR_CORE" get "$slug" 2>/dev/null | jq -r '.address // empty')"
   [[ -n "$addr" ]] || return 1
@@ -137,6 +148,15 @@ uw_agent_launch() {
 
   addr="$("$UW_HERDR_CORE" get "$name" 2>/dev/null | jq -r '.address // empty' 2>/dev/null || true)"
   if [[ -n "$addr" ]]; then
+    # A finished terminal cannot take another prompt: clear it and start over.
+    local state
+    state="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.state // empty' 2>/dev/null || true)"
+    if [[ "$state" != "live" ]]; then
+      "$UW_HERDR_CORE" rm "$addr" >/dev/null 2>&1 || true
+      addr=""
+    fi
+  fi
+  if [[ -n "$addr" ]]; then
     reuse=1
     # A previous round may still be running; let it stop before the next prompt.
     "$UW_HERDR_CORE" wait "$addr" --timeout 60 >/dev/null 2>&1 || true
@@ -155,15 +175,13 @@ uw_agent_launch() {
       printf '%s\n' "$uuid" > "$uuid_file"
       chmod 600 "$uuid_file"
     fi
+    local sess_args
+    mapfile -t sess_args < <(uw_claude_session_args "$uuid")
     out="$("$UW_HERDR_CORE" run --json --bg --keep --parent "$parent" --name "$name" --cwd "$cwd" \
       --no-notify -- /usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
-      "$UW_CLAUDE_BIN" --permission-mode dontAsk --session-id "$uuid" "$@" 2>&1)" || {
-      out="$("$UW_HERDR_CORE" run --json --bg --keep --parent "$parent" --name "$name" --cwd "$cwd" \
-        --no-notify -- /usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
-        "$UW_CLAUDE_BIN" --permission-mode dontAsk --resume "$uuid" "$@" 2>&1)" || {
-        printf 'agent %s: launch failed: %s\n' "$name" "$out" >&2
-        return 1
-      }
+      "$UW_CLAUDE_BIN" --permission-mode dontAsk "${sess_args[@]}" "$@" 2>&1)" || {
+      printf 'agent %s: launch failed: %s\n' "$name" "$out" >&2
+      return 1
     }
     addr="$(printf '%s' "$out" | jq -r '.address // empty')"
     if [[ -z "$addr" ]]; then
