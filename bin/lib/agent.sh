@@ -5,8 +5,9 @@
 #   one persistent Claude session per module  ("Upstream Watch", "Upstream Apply", …)
 #   every round's agents start as its children (--parent), so frontend/backend
 #   appear inside that one session, not as sessions of their own;
-#   children carry --rm and are killed when their turn ends, so they do not
-#   accumulate; the parent stays as the module's home.
+#   children are kept after their turn so the operator can open them and read
+#   what the agent did; each round reuses the same child, so a module ends up
+#   with one child per group and the list never grows.
 #
 # Alma only lists a terminal that carries `alma.session = claude:id:<uuid>`, and
 # it sets that label itself when the terminal's foreground is Claude Code. So
@@ -125,26 +126,55 @@ uw_agent_parent() {
 }
 
 # uw_agent_launch <parent> <name> <cwd> <prompt> [claude args...]
-# Starts the agent as a child of <parent>, sends the prompt once it is idle, and
-# prints its address. `--rm` removes it once it is killed.
+# Starts the agent as a child of <parent> and sends the prompt. The terminal is
+# kept after its turn so the operator can open it and read what the agent did;
+# the next round reuses the same one instead of adding another, so a module ends
+# up with one child per group and never grows.
 uw_agent_launch() {
   local parent="$1" name="$2" cwd="$3" prompt="$4"
   shift 4
-  local out addr
-  out="$("$UW_HERDR_CORE" run --json --bg --rm --parent "$parent" --name "$name" --cwd "$cwd" \
-    --no-notify -- "$UW_CLAUDE_BIN" --permission-mode dontAsk "$@" 2>&1)" || {
-    printf 'agent %s: launch failed: %s\n' "$name" "$out" >&2
-    return 1
-  }
-  addr="$(printf '%s' "$out" | jq -r '.address // empty')"
-  if [[ -z "$addr" ]]; then
-    printf 'agent %s: no address in %s\n' "$name" "$out" >&2
-    return 1
+  local out addr reuse=0
+
+  addr="$("$UW_HERDR_CORE" get "$name" 2>/dev/null | jq -r '.address // empty' 2>/dev/null || true)"
+  if [[ -n "$addr" ]]; then
+    reuse=1
+    # A previous round may still be running; let it stop before the next prompt.
+    "$UW_HERDR_CORE" wait "$addr" --timeout 60 >/dev/null 2>&1 || true
+  else
+    # Every child gets its own stable Claude session id: Alma matches terminals
+    # to sessions through Claude's files, and reusing one id across rounds keeps
+    # this child a single row instead of a new one each time. The launcher's own
+    # CLAUDE_CODE_SESSION_ID must not leak in, or the child joins that session.
+    local uuid_file uuid
+    uuid_file="$UW_RUNTIME_ROOT/sessions/child-$name.uuid"
+    mkdir -p "$(dirname "$uuid_file")"
+    if [[ -s "$uuid_file" ]]; then
+      uuid="$(cat "$uuid_file")"
+    else
+      uuid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+      printf '%s\n' "$uuid" > "$uuid_file"
+      chmod 600 "$uuid_file"
+    fi
+    out="$("$UW_HERDR_CORE" run --json --bg --keep --parent "$parent" --name "$name" --cwd "$cwd" \
+      --no-notify -- /usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
+      "$UW_CLAUDE_BIN" --permission-mode dontAsk --session-id "$uuid" "$@" 2>&1)" || {
+      out="$("$UW_HERDR_CORE" run --json --bg --keep --parent "$parent" --name "$name" --cwd "$cwd" \
+        --no-notify -- /usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
+        "$UW_CLAUDE_BIN" --permission-mode dontAsk --resume "$uuid" "$@" 2>&1)" || {
+        printf 'agent %s: launch failed: %s\n' "$name" "$out" >&2
+        return 1
+      }
+    }
+    addr="$(printf '%s' "$out" | jq -r '.address // empty')"
+    if [[ -z "$addr" ]]; then
+      printf 'agent %s: no address in %s\n' "$name" "$out" >&2
+      return 1
+    fi
   fi
 
   # Alma lists a terminal by its labels, not by its parent link, so a child
-  # without them is invisible while it works. Carry the module session's labels
-  # so the running agent shows up inside that session.
+  # without them is invisible. Carry the module session's labels so the agent
+  # shows up inside that session while it works and after it stops.
   local parent_rec session space fg
   parent_rec="$("$UW_HERDR_CORE" get "$parent" 2>/dev/null || true)"
   session="$(printf '%s' "$parent_rec" | jq -r '.labels["alma.session"] // empty' 2>/dev/null || true)"
@@ -155,6 +185,7 @@ uw_agent_launch() {
     [[ -n "$space" ]] && carry+=("--label" "herdr.space=$space")
     "$UW_HERDR_CORE" label "$addr" "${carry[@]}" >/dev/null 2>&1 || true
   fi
+
   # The TUI needs a moment before it takes text; `--if idle` covers the rest.
   local attempt
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
@@ -165,7 +196,7 @@ uw_agent_launch() {
     sleep 3
   done
   "$UW_HERDR_CORE" send "$addr" "$prompt" >/dev/null 2>&1 || {
-    printf 'agent %s: prompt rejected\n' "$name" >&2
+    printf 'agent %s: prompt rejected (reuse=%s)\n' "$name" "$reuse" >&2
     return 1
   }
   printf '%s\n' "$addr"
@@ -173,20 +204,11 @@ uw_agent_launch() {
 
 # uw_agent_wait <address> [seconds] -- 0 when the terminal stopped working.
 #
-# `run --rm` only removes a terminal once its *program* exits, and Claude Code
-# stays at its prompt after a turn. Kill it here so `--rm` can do its job and
-# the round leaves nothing new in the session.
+# The terminal is left running: Claude sits at its prompt, and the operator can
+# open the session later to read what the agent did. The next round reuses it.
 uw_agent_wait() {
-  local addr="$1" timeout_s="${2:-7200}" rc
+  local addr="$1" timeout_s="${2:-7200}"
   "$UW_HERDR_CORE" wait "$addr" --timeout "$timeout_s" >/dev/null 2>&1
-  rc=$?
-  "$UW_HERDR_CORE" kill "$addr" >/dev/null 2>&1 || true
-  local i
-  for i in 1 2 3 4 5; do
-    "$UW_HERDR_CORE" get "$addr" >/dev/null 2>&1 || break
-    sleep 1
-  done
-  return "$rc"
 }
 
 # uw_agent_tail <address> <logfile> -- copy the terminal's screen into the log.
