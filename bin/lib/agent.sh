@@ -14,6 +14,10 @@
 # Sourced after bin/lib/common.sh.
 
 # Absolute paths: `run` does not search the login PATH for its program.
+# herdr-core spawns terminals with the core server's environment, not the
+# caller's, so PATH must be handed over explicitly: without it the session's
+# shell sees only the system dirs and go/npm fail with 127.
+UW_SESSION_PATH="${UW_SESSION_PATH:-$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
 UW_CLAUDE_BIN="${UW_CLAUDE_BIN:-$HOME/.local/bin/claude}"
 UW_HERDR_CORE="${UW_HERDR_CORE:-$HOME/.local/bin/herdr-core}"
 
@@ -102,6 +106,7 @@ uw_session_ensure() {
   # The launcher's own session id must not leak in, or the module joins it.
   "$UW_HERDR_CORE" run --json --bg --keep --name "$slug" --cwd "$cwd" \
     "${label_args[@]}" --no-notify -- /usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
+    PATH="$UW_SESSION_PATH" "UPSTREAM_WATCH_PROJECT=${UW_SLUG:-}" HERDR_ENV=0 \
     "$UW_CLAUDE_BIN" "${sess_args[@]}" "$@" >/dev/null 2>&1 || return 1
 
   addr="$("$UW_HERDR_CORE" get "$slug" 2>/dev/null | jq -r '.address // empty')"
@@ -136,17 +141,22 @@ uw_session_ensure() {
 }
 
 # uw_session_prompt <address> <prompt> [timeout seconds]
-# Types the prompt into the session and waits for the turn to finish. Returns
-# non-zero when the prompt could not be delivered or the wait timed out.
+# Types the prompt into the session and waits for the turn to finish. A session
+# that finished a turn reports `done`, not `idle`, so readiness is checked here
+# and the text is sent plainly; `send --if idle` would refuse every later round.
 uw_session_prompt() {
-  local addr="$1" prompt="$2" timeout_s="${3:-7200}" i
-  # A previous turn must be over before another prompt can be typed.
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    if "$UW_HERDR_CORE" send --if idle "$addr" "$prompt" >/dev/null 2>&1; then
+  local addr="$1" prompt="$2" timeout_s="${3:-7200}" i status
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    status="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.status.state // empty' 2>/dev/null || true)"
+    if [[ "$status" == "working" ]]; then
+      "$UW_HERDR_CORE" wait "$addr" --timeout 600 >/dev/null 2>&1 || true
+      continue
+    fi
+    if "$UW_HERDR_CORE" send "$addr" "$prompt" >/dev/null 2>&1; then
       "$UW_HERDR_CORE" wait "$addr" --timeout "$timeout_s" >/dev/null 2>&1
       return $?
     fi
-    "$UW_HERDR_CORE" wait "$addr" --timeout "$timeout_s" >/dev/null 2>&1 || return 1
+    sleep 3
   done
   printf 'session %s: prompt rejected\n' "$addr" >&2
   return 1
