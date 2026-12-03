@@ -190,20 +190,6 @@ uw_agent_launch() {
     fi
   fi
 
-  # Alma lists a terminal by its labels, not by its parent link, so a child
-  # without them is invisible. Carry the module session's labels so the agent
-  # shows up inside that session while it works and after it stops.
-  local parent_rec session space fg
-  parent_rec="$("$UW_HERDR_CORE" get "$parent" 2>/dev/null || true)"
-  session="$(printf '%s' "$parent_rec" | jq -r '.labels["alma.session"] // empty' 2>/dev/null || true)"
-  space="$(printf '%s' "$parent_rec" | jq -r '.labels["herdr.space"] // empty' 2>/dev/null || true)"
-  fg="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.foreground.pid // empty' 2>/dev/null || true)"
-  if [[ -n "$session" && -n "$fg" ]]; then
-    local carry=("--label" "alma.session=$session" "--label" "alma.session.fg=$fg")
-    [[ -n "$space" ]] && carry+=("--label" "herdr.space=$space")
-    "$UW_HERDR_CORE" label "$addr" "${carry[@]}" >/dev/null 2>&1 || true
-  fi
-
   # The TUI needs a moment before it takes text; `--if idle` covers the rest.
   local attempt
   for attempt in 1 2 3 4 5 6 7 8 9 10; do
@@ -217,6 +203,26 @@ uw_agent_launch() {
     printf 'agent %s: prompt rejected (reuse=%s)\n' "$name" "$reuse" >&2
     return 1
   }
+
+  # Alma lists a terminal by its labels, not by its parent link, so a child
+  # without them is invisible. Carry the module session's labels once the
+  # program is really running (the pid is unknown before that).
+  local parent_rec session space fg i
+  parent_rec="$("$UW_HERDR_CORE" get "$parent" 2>/dev/null || true)"
+  session="$(printf '%s' "$parent_rec" | jq -r '.labels["alma.session"] // empty' 2>/dev/null || true)"
+  space="$(printf '%s' "$parent_rec" | jq -r '.labels["herdr.space"] // empty' 2>/dev/null || true)"
+  if [[ -n "$session" ]]; then
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      fg="$("$UW_HERDR_CORE" get "$addr" 2>/dev/null | jq -r '.foreground.pid // empty' 2>/dev/null || true)"
+      [[ -n "$fg" ]] && break
+      sleep 1
+    done
+    if [[ -n "$fg" ]]; then
+      local carry=("--label" "alma.session=$session" "--label" "alma.session.fg=$fg")
+      [[ -n "$space" ]] && carry+=("--label" "herdr.space=$space")
+      "$UW_HERDR_CORE" label "$addr" "${carry[@]}" >/dev/null 2>&1 || true
+    fi
+  fi
   printf '%s\n' "$addr"
 }
 
