@@ -255,15 +255,24 @@ CONCURRENCY="$(uw_cfg '.modules.apply.maxParallel // empty' 2>/dev/null || true)
 MAX_TURNS="$(uw_cfg '.budgets.apply.maxTurns // .herdr.applyMaxTurns // 150')"
 MAX_BUDGET="$(uw_cfg '.budgets.apply.maxBudgetUsd // .herdr.applyMaxBudgetUsd // 6')"
 
-# herdr-core runs each batch in a terminal that `--rm` deletes when its program
-# exits, so no tab, pane or agent record survives the round. The environment the
-# guard needs travels on the command line instead of a pane's --env.
+# Batches run inside the module's own Claude session, one after another: a
+# single session takes one turn at a time, and running them here means the whole
+# apply round is readable in "Upstream Apply" instead of scattering terminals.
+# The session's process environment is fixed at start, so the batch it is working
+# on is declared in apply-slots/active.json, which the guard reads.
 uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
-PARENT="$(uw_agent_parent "$APPLY_TAB" "$ROOT")" \
-  || { log "ERROR: 无法创建主会话 $APPLY_TAB"; exit 1; }
-log "主会话 $APPLY_TAB=$PARENT"
+export CLAUDE_CODE_SHELL_PREFIX="$SANDBOX_PREFIX" UPSTREAM_WATCH_PROJECT="$UW_SLUG" HERDR_ENV=0
+SESSION="$(uw_session_ensure "$APPLY_TAB" "$ROOT" --permission-mode dontAsk \
+  --settings "$SETTINGS" \
+  --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
+  --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
+  || { log "ERROR: 无法启动会话 $APPLY_TAB"; exit 1; }
+log "会话 ${APPLY_TAB}=${SESSION}（批次串行，maxParallel 不再适用）"
 
-PIDS=()
+ACTIVE_SLOT_FILE="$SLOTS_DIR/active.json"
+cleanup_active_slot() { rm -f "$ACTIVE_SLOT_FILE"; }
+trap cleanup_active_slot EXIT
+
 for idx in "${!BATCHES[@]}"; do
   BATCH="${BATCHES[$idx]}"
   BATCH_NAME="${BATCH%%|*}"
@@ -274,18 +283,19 @@ for idx in "${!BATCHES[@]}"; do
   BRANCH="$BRANCH_PREFIX$BATCH_NAME-$STAMP_SAFE"
   SLOT_FILE="$SLOTS_DIR/$BATCH_NAME.json"
 
-  (
-    set -e
-    case "$BATCH_NAME" in
-      *[!A-Za-z0-9._-]*) log "ERROR: 批次名含非法字符：$BATCH_NAME"; exit 1 ;;
-    esac
-    jq -n --arg wt "$WT" --arg br "$BRANCH" --arg batch "$BATCH_NAME" --arg stamp "$STAMP_SAFE" \
-      '{worktree: $wt, branch: $br, batch: $batch, stamp: $stamp}' > "$SLOT_FILE.tmp"
-    chmod 600 "$SLOT_FILE.tmp"
-    mv "$SLOT_FILE.tmp" "$SLOT_FILE"
+  case "$BATCH_NAME" in
+    *[!A-Za-z0-9._-]*) log "ERROR: 批次名含非法字符：$BATCH_NAME"; continue ;;
+  esac
+  jq -n --arg wt "$WT" --arg br "$BRANCH" --arg batch "$BATCH_NAME" --arg stamp "$STAMP_SAFE" \
+    '{worktree: $wt, branch: $br, batch: $batch, stamp: $stamp}' > "$SLOT_FILE.tmp"
+  chmod 600 "$SLOT_FILE.tmp"
+  mv "$SLOT_FILE.tmp" "$SLOT_FILE"
+  jq -n --arg slot "$BATCH_NAME" '{slot: $slot}' > "$ACTIVE_SLOT_FILE.tmp"
+  chmod 600 "$ACTIVE_SLOT_FILE.tmp"
+  mv "$ACTIVE_SLOT_FILE.tmp" "$ACTIVE_SLOT_FILE"
 
-    APPEND_PROMPT="$(uw_cfg '.modules.apply.appendPrompt // ""')"
-PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/apply.md。本轮参数：
+  APPEND_PROMPT="$(uw_cfg '.modules.apply.appendPrompt // ""')"
+  PROMPT="请读取并执行 $UW_TOOL_ROOT/prompts/apply.md。本轮参数：
 - 日期：$TODAY
 - 批次：$BATCH_NAME
 - target：$BATCH_TARGETS
@@ -302,27 +312,14 @@ ${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 先读完整 prompts/apply.md，再执行；只在 worktree 改代码，不碰主工作区/${BASE}，不改 profile 的受保护路径。
 "
 
-    ADDR="$(CLAUDE_CODE_SHELL_PREFIX="$SANDBOX_PREFIX" \
-      UW_APPLY_WORKTREE="$WT" UW_APPLY_SLOT="$BATCH_NAME" UW_APPLY_BRANCH="$BRANCH" \
-      UPSTREAM_WATCH_PROJECT="$UW_SLUG" HERDR_ENV=0 \
-      uw_agent_launch "$PARENT" "$AGENT" "$ROOT" "$PROMPT" \
-        --settings "$SETTINGS" \
-        --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
-        --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
-      || { log "ERROR: 无法启动 ${AGENT}，跳过该批次"; exit 1; }
-
-    if uw_agent_wait "$ADDR" 7200; then
-      log "批次 $BATCH_NAME 完成"
-    else
-      log "批次 $BATCH_NAME 结束但状态非 done"
-    fi
-    uw_agent_tail "$ADDR" "$LOG"
-  ) &
-  PIDS+=($!)
-
-  while [[ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$CONCURRENCY" ]]; do
-    wait -n || true
-  done
+  log "批次 $BATCH_NAME 开始"
+  if uw_session_prompt "$SESSION" "$PROMPT" 7200; then
+    log "批次 $BATCH_NAME 完成"
+  else
+    log "批次 $BATCH_NAME 结束但状态非 done"
+  fi
+  uw_session_tail "$SESSION" "$LOG"
+  rm -f "$ACTIVE_SLOT_FILE"
 done
 
 [[ $DRY_RUN -eq 1 ]] && exit 0
@@ -333,7 +330,7 @@ for pid in "${PIDS[@]}"; do wait "$pid" || log "WARN: 实施任务失败 pid=$pi
 {
   echo "# 升级执行记录 $TODAY"
   echo
-  echo "**本轮**：${#TARGETS[@]} 个 target 并行实施。"
+  echo "**本轮**：${#TARGETS[@]} 个 target 串行实施。"
   for B in "${BATCHES[@]}"; do
     SAFE="$(printf '%s' "${B%%|*}" | tr '/:@.' '----')"
     f="$WATCH_DIR/reports/$TODAY-applied-$SAFE-$STAMP_SAFE.md"
@@ -355,7 +352,7 @@ for B in "${BATCHES[@]}"; do
 done
 
 # 并发流程可能同时写 state.json；失败不应让调用方误判“实施失败”并重派。
-if jq --arg ts "$STAMP" --arg session "${PARENT:-}" --arg report "$TODAY-applied-$STAMP_SAFE.md" --arg status "$APPLY_STATUS" \
+if jq --arg ts "$STAMP" --arg session "${SESSION:-}" --arg report "$TODAY-applied-$STAMP_SAFE.md" --arg status "$APPLY_STATUS" \
   '.lastApplyRun = {startedAt: $ts, status: $status, session: $session, report: $report}' \
   "$STATE" > "$STATE.tmp" 2>>"$LOG" && mv "$STATE.tmp" "$STATE" 2>>"$LOG"; then
   :

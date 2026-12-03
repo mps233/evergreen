@@ -129,16 +129,18 @@ else
 fi
 python3 "$UW_TOOL_ROOT/bin/sync-installed.py" >> "$LOG" 2>&1 || log "WARN: installed 同步失败"
 
-# herdr-core has no tabs or panes: each group runs as a terminal that `--rm`
-# deletes when its program exits, so a round leaves nothing behind in the
-# session list. The address it returns is how the prompt and the wait reach it.
+# The round runs inside the module's own Claude session: there is no terminal
+# per group, so nothing appears in the session list and the whole round can be
+# read in one place afterwards. Groups run one after another — a single session
+# takes one turn at a time.
 uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
-PARENT="$(uw_agent_parent "$TAB_LABEL" "$ROOT")" \
-  || { log "ERROR: 无法创建主会话 $TAB_LABEL"; exit 1; }
-log "主会话 $TAB_LABEL=$PARENT"
+SESSION="$(uw_session_ensure "$TAB_LABEL" "$ROOT" --permission-mode dontAsk --settings "$SETTINGS" \
+  --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
+  || { log "ERROR: 无法启动会话 $TAB_LABEL"; exit 1; }
+log "会话 $TAB_LABEL=$SESSION"
 
-# 同一天手动重跑时，旧的分组报告会让下面的“文件存在”轮询立刻结束。
-# 先归档今天已有的分组报告，确保本轮等到各 agent 新写出的文件。
+# 同一天手动重跑时，旧的分组报告会被本轮误当成新结果。
+# 先归档今天已有的分组报告，确保校验的是本轮写出的文件。
 ARCHIVE_DIR="$WATCH_DIR/reports/archive/$TODAY"
 mkdir -p "$ARCHIVE_DIR"
 for GID in "${GROUP_IDS[@]}"; do
@@ -149,50 +151,21 @@ for GID in "${GROUP_IDS[@]}"; do
   fi
 done
 
-# 1. 并行启动各组 agent；每个返回自己的终端地址。
-declare -A AGENT_ADDR=()
 RUN_GROUPS=()
-SUB_DIR="$WATCH_DIR/partials/$TODAY-$$"
-mkdir -p "$SUB_DIR"
-LAUNCH_PIDS=()
 for GID in "${GROUP_IDS[@]}"; do
-  (
-    AGENT="$(uw_cfg .herdr.agentPrefix)-$GID"
-    TARGETS="$(jq -r --arg g "$GID" '.[$g] | join("、")' "$GROUPS_FILE")"
-    PARTIAL="$WATCH_DIR/reports/$TODAY-$GID.md"
-    APPEND_PROMPT="$(uw_cfg '.modules.watch.appendPrompt // ""')"
-    PROMPT="$(prompt_for "$GID" "$TARGETS" "$PARTIAL" "$APPEND_PROMPT")"
-    if ADDR="$(uw_agent_launch "$PARENT" "$AGENT" "$ROOT" "$PROMPT" \
-        --settings "$SETTINGS" \
-        --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")"; then
-      printf '%s\t%s\n' "$GID" "$ADDR" > "$SUB_DIR/$GID.addr"
-      log "启动 ${AGENT}（${ADDR}）"
-    else
-      log "ERROR: 启动 $AGENT 失败"
-    fi
-  ) &
-  LAUNCH_PIDS+=($!)
+  TARGETS="$(jq -r --arg g "$GID" '.[$g] | join("、")' "$GROUPS_FILE")"
+  PARTIAL="$WATCH_DIR/reports/$TODAY-$GID.md"
+  APPEND_PROMPT="$(uw_cfg '.modules.watch.appendPrompt // ""')"
+  PROMPT="$(prompt_for "$GID" "$TARGETS" "$PARTIAL" "$APPEND_PROMPT")"
+  log "分组 $GID 开始"
+  if uw_session_prompt "$SESSION" "$PROMPT" 4200; then
+    RUN_GROUPS+=("$GID")
+  else
+    log "WARN: 分组 $GID 本轮结束但状态非 done"
+    RUN_GROUPS+=("$GID")
+  fi
+  uw_session_tail "$SESSION" "$LOG"
 done
-for pid in "${LAUNCH_PIDS[@]}"; do wait "$pid" || true; done
-
-for f in "$SUB_DIR"/*.addr; do
-  [[ -f "$f" ]] || continue
-  IFS=$'\t' read -r GID ADDR < "$f"
-  AGENT_ADDR["$GID"]="$ADDR"
-  RUN_GROUPS+=("$GID")
-done
-log "prompt 全部提交（${#RUN_GROUPS[@]}/${#GROUP_IDS[@]} 组）"
-
-# 3. 等各组 agent 结束；每个都带 --rm，终端不会留在会话列表里。
-WAIT_PIDS=()
-for GID in "${RUN_GROUPS[@]}"; do
-  (
-    uw_agent_wait "${AGENT_ADDR[$GID]}" 4200 || true
-    uw_agent_tail "${AGENT_ADDR[$GID]}" "$LOG" || true
-  ) &
-  WAIT_PIDS+=($!)
-done
-for pid in "${WAIT_PIDS[@]}"; do wait "$pid" || true; done
 log "分组结束"
 
 # 4. 校验基本报告骨架；缺段落时明确告警，避免“看起来跑完但格式丢失”。
@@ -243,7 +216,7 @@ REPORT="$WATCH_DIR/reports/$TODAY.md"
   done
 } > "$REPORT"
 
-jq --arg ts "$STAMP" --arg session "${PARENT:-}" --arg report "$TODAY.md" --arg status "$WATCH_STATUS" \
+jq --arg ts "$STAMP" --arg session "${SESSION:-}" --arg report "$TODAY.md" --arg status "$WATCH_STATUS" \
   --argjson groupsOk "$(( ${#GROUP_IDS[@]} - BAD_GROUPS ))" --argjson groupsTotal "${#GROUP_IDS[@]}" \
   '.lastRun = {startedAt: $ts, status: $status, session: $session, report: $report, groupsOk: $groupsOk, groupsTotal: $groupsTotal}' \
   "$STATE" > "$STATE.tmp"

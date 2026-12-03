@@ -1002,10 +1002,22 @@ function reportRel(p) {
 // UW_APPLY_WORKTREE env injected at agent start (fallback).
 const APPLY_WORKTREE = process.env.UW_APPLY_WORKTREE ? real(process.env.UW_APPLY_WORKTREE) : '';
 
-function applySlot() {
-  if (!APPLY_SLOT || !/^[A-Za-z0-9._-]+$/.test(APPLY_SLOT)) return null;
+function activeSlotName() {
+  // One Apply session handles every batch in turn, so the slot cannot come from
+  // the process env: the launcher writes the batch it is running right now.
   try {
-    const data = JSON.parse(fs.readFileSync(path.join(WATCH, 'apply-slots', APPLY_SLOT + '.json'), 'utf8'));
+    const data = JSON.parse(fs.readFileSync(path.join(WATCH, 'apply-slots', 'active.json'), 'utf8'));
+    return typeof data.slot === 'string' ? data.slot : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function applySlot() {
+  const slotName = APPLY_SLOT || activeSlotName();
+  if (!slotName || !/^[A-Za-z0-9._-]+$/.test(slotName)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(WATCH, 'apply-slots', slotName + '.json'), 'utf8'));
     if (typeof data.worktree !== 'string' || typeof data.branch !== 'string') return null;
     if (typeof data.batch !== 'string' || !/^[A-Za-z0-9._-]+$/.test(data.batch)) return null;
     if (typeof data.stamp !== 'string' || !/^\d{8}-\d{6}$/.test(data.stamp)) return null;

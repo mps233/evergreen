@@ -68,8 +68,10 @@ if [[ $DRY_RUN -eq 1 ]]; then
 fi
 
 uw_agent_available || { log "ERROR: herdr-core 不可用"; exit 1; }
-PARENT="$(uw_agent_parent "$TAB_LABEL" "$ROOT")" || { log "ERROR: 无法创建主会话 $TAB_LABEL"; exit 1; }
-log "主会话 $TAB_LABEL=$PARENT"
+SESSION="$(uw_session_ensure "$TAB_LABEL" "$ROOT" --permission-mode dontAsk --settings "$SETTINGS" \
+  --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
+  || { log "ERROR: 无法启动会话 $TAB_LABEL"; exit 1; }
+log "会话 $TAB_LABEL=$SESSION"
 
 APPEND_PROMPT="$(uw_cfg '.modules.research.appendPrompt // ""')"
 if [[ -n "$APPEND_PROMPT" && "$APPEND_PROMPT" != /* ]]; then APPEND_PROMPT="$UW_PROFILE_HOME/$APPEND_PROMPT"; fi
@@ -83,15 +85,11 @@ ${APPEND_PROMPT:+- 项目补充指令：$APPEND_PROMPT}
 - 先读完整 prompts/research.md，再执行；只读，只写研究报告/状态；不安装、不改代码。
 "
 RUN_STATUS=ok
-ADDR="$(uw_agent_launch "$PARENT" "$AGENT" "$ROOT" "$PROMPT" \
-  --settings "$SETTINGS" \
-  --max-turns "$MAX_TURNS" --max-budget-usd "$MAX_BUDGET" 2>>"$LOG")" \
-  || { log "ERROR: 启动 $AGENT 失败"; exit 1; }
-if ! uw_agent_wait "$ADDR" 1800; then
-  log "研究 agent 结束但状态非 done"
+if ! uw_session_prompt "$SESSION" "$PROMPT" 1800; then
+  log "研究本轮结束但状态非 done"
   RUN_STATUS=partial
 fi
-uw_agent_tail "$ADDR" "$LOG"
+uw_session_tail "$SESSION" "$LOG"
 
 if [[ ! -f "$REPORT" ]]; then
   REPORT="$(ls -t "$WATCH_DIR"/reports/research-*.md 2>/dev/null | head -1 || true)"
