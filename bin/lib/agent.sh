@@ -108,7 +108,7 @@ uw_rex_session_alive() {
 }
 
 # The shared session's label; every module is a window inside it.
-UW_REX_SESSION_LABEL="${UW_REX_SESSION_LABEL:-上游维护}"
+UW_REX_SESSION_LABEL="${UW_REX_SESSION_LABEL:-La-pluma 上游维护}"
 
 # uw_session_ensure <label> <cwd> [claude args...]
 # Prints the handle of the module's block, creating the shared session (and the
