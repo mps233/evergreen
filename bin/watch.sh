@@ -49,7 +49,7 @@ require_state() {
   fi
   if ! jq -e . "$STATE" >/dev/null 2>&1; then
     log "ERROR: state.json 无法解析：$STATE"
-    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 状态文件损坏" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "evergreen"') 状态文件损坏" \
       --body "state.json 无法解析，流水线已停止；请检查 $STATE" --sound request || true
     return 1
   fi
@@ -232,6 +232,6 @@ fi
 NEED=$(grep -cE '^### .*\| apply \|' "$REPORT" || true)
 REVIEW=$(grep -cE '^### .*\| review \|' "$REPORT" || true)
 bash "$UW_TOOL_ROOT/bin/notify.sh" "上游更新报告 $TODAY" \
-  --body "需要动作 ${NEED:-0} 条，待你决定 ${REVIEW:-0} 条；打开 Upstream Watch tab 直接回复" --sound request || true
+  --body "需要动作 ${NEED:-0} 条，待你决定 ${REVIEW:-0} 条；打开 Evergreen tab 直接回复" --sound request || true
 
 log "=== done ==="

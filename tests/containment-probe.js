@@ -17,7 +17,7 @@ const PREFIX = RT + '/generated/sandbox/sandbox-prefix.sh';
 const SLOT = RT + '/apply-slots/frontend.json';
 fs.writeFileSync(SLOT, JSON.stringify({
   worktree: WT,
-  branch: 'upstream-watch/selftest-1',
+  branch: 'evergreen/selftest-1',
   batch: 'frontend',
   stamp: '20260101-000000',
 }));
@@ -38,19 +38,19 @@ const cases = [
   ['apply', 'Write', { file_path: WTs + '/other-wt/client/package.json', content: 'x' }, 'sibling worktree write', 'deny'],
   ['apply', 'Write', { file_path: WT + '/secret.key', content: 'x' }, 'sensitive worktree write', 'deny'],
   ['apply', 'Write', { file_path: RT + '/reports/apply-frontend-20260101-000000.json', content: '{}' }, 'own apply record', 'allow'],
-  ['apply', 'Bash', { command: `git -C ${WT} push origin upstream-watch/other` }, 'sibling branch push', 'deny'],
+  ['apply', 'Bash', { command: `git -C ${WT} push origin evergreen/other` }, 'sibling branch push', 'deny'],
 ];
 
 let failed = 0;
 for (const [kind, tool, input, label, want] of cases) {
   const env = { ...process.env };
-  env.UPSTREAM_WATCH_PROFILE = fixture.profilePath;
-  delete env.UPSTREAM_WATCH_PROJECT;
+  env.EVERGREEN_PROFILE = fixture.profilePath;
+  delete env.EVERGREEN_PROJECT;
   if (kind === 'apply') {
     env.CLAUDE_CODE_SHELL_PREFIX = PREFIX;
     env.UW_APPLY_WORKTREE = WT;
     env.UW_APPLY_SLOT = 'frontend';
-    env.UW_APPLY_BRANCH = 'upstream-watch/selftest-1';
+    env.UW_APPLY_BRANCH = 'evergreen/selftest-1';
   }
   const guard = kind === 'apply' ? 'apply-guard.cjs' : 'guard.cjs';
   const out = spawnSync('node', [path.join(TOOL, 'hooks', guard)], {

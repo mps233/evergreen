@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Regression tests for the upstream-watch guards.
+// Regression tests for the evergreen guards.
 // Each case feeds a tool call to a guard exactly like Claude Code does.
 // Run: node hooks/selftest.cjs
 
@@ -10,7 +10,7 @@ const fs = require('fs');
 const { spawnSync } = require('child_process');
 
 const { makeFixture, cleanup } = require('../tests/fixture.js');
-const explicitProfile = process.env.UPSTREAM_WATCH_PROFILE || process.env.UPSTREAM_WATCH_PROJECT;
+const explicitProfile = process.env.EVERGREEN_PROFILE || process.env.EVERGREEN_PROJECT;
 const fixture = explicitProfile ? null : makeFixture();
 process.on('exit', () => cleanup(fixture));
 const { loadProjectConfig } = require('./lib/project-config.cjs');
@@ -32,9 +32,9 @@ let passed = 0;
 
 function call(guard, tool, input, envOverride) {
   const env = { ...process.env };
-  if (process.env.UPSTREAM_WATCH_PROFILE) {
-    env.UPSTREAM_WATCH_PROFILE = process.env.UPSTREAM_WATCH_PROFILE;
-    delete env.UPSTREAM_WATCH_PROJECT;
+  if (process.env.EVERGREEN_PROFILE) {
+    env.EVERGREEN_PROFILE = process.env.EVERGREEN_PROFILE;
+    delete env.EVERGREEN_PROJECT;
   }
   if (guard === 'apply-guard.cjs') {
     env.CLAUDE_CODE_SHELL_PREFIX = SANDBOX_PREFIX;
@@ -77,7 +77,7 @@ function write(guard, file_path, want) {
 function callSlot(tool, input) {
   return call('apply-guard.cjs', tool, input, {
     UW_APPLY_SLOT: 'frontend',
-    UW_APPLY_BRANCH: 'upstream-watch/selftest-1',
+    UW_APPLY_BRANCH: 'evergreen/selftest-1',
   });
 }
 
@@ -152,7 +152,7 @@ bash(W, 'gh api repos/o/r --jq @/tmp/x', 'deny');
 bash(W, 'git push origin main', 'deny');
 bash(W, 'jq -R . ~/.ssh/id_ed25519', 'deny');
 bash(W, 'ls ../../..', 'deny');
-bash(W, 'mkdir .agents/upstream-watch/reports/a /tmp/y', 'deny');
+bash(W, 'mkdir .agents/evergreen/reports/a /tmp/y', 'deny');
 bash(W, 'cat /etc/passwd', 'deny');
 bash(W, 'npm install left-pad', 'deny');
 bash(W, 'go test ./...', 'deny');
@@ -180,11 +180,11 @@ bash(A, `git -C ${WT} status --porcelain`, 'allow');
 bash(A, `git -C ${WT} add -A`, 'allow');
 bash(A, `git -C ${WT} add client/package.json`, 'allow');
 bash(A, `git -C ${WT} commit -m "chore(deps): bump vite and vitest"`, 'allow');
-bash(A, `git -C ${WT} push origin upstream-watch/selftest-1`, 'allow');
-bash(A, `git -C ${WT} push origin upstream-watch/selftest-1:refs/heads/upstream-watch/selftest-1`, 'allow');
+bash(A, `git -C ${WT} push origin evergreen/selftest-1`, 'allow');
+bash(A, `git -C ${WT} push origin evergreen/selftest-1:refs/heads/evergreen/selftest-1`, 'allow');
 bash(A, `git -C ${WT} worktree list`, 'allow');
-bash(A, `git worktree add --no-track -b upstream-watch/selftest-1 ${WT} origin/main`, 'allow');
-bash(A, `git worktree add -b upstream-watch/selftest-2 ${WT} origin/main`, 'deny');
+bash(A, `git worktree add --no-track -b evergreen/selftest-1 ${WT} origin/main`, 'allow');
+bash(A, `git worktree add -b evergreen/selftest-2 ${WT} origin/main`, 'deny');
 bash(A, `npm ci --ignore-scripts --prefix ${WTCLIENT} --cache ${WTCACHE}`, 'allow');
 bash(A, `npm install --ignore-scripts -D vitest@5.1.2 --prefix ${WTCLIENT} --cache ${WTCACHE}`, 'allow');
 bash(A, `npm install --ignore-scripts @vitest/coverage-v8@5.1.2 --prefix ${WTCLIENT} --cache ${WTCACHE}`, 'allow');
@@ -209,12 +209,12 @@ bash(A, `mkdir -p ${WT}/reports`, 'allow');
 
 bash(A, 'git status; git push origin main', 'deny');
 bash(A, 'git status; rm -rf /tmp/x', 'deny');
-bash(A, `git -C ${WT} push -u origin upstream-watch/x`, 'deny');
-bash(A, 'git push origin upstream-watch/x:main', 'deny');
-bash(A, 'git push origin upstream-watch/x main', 'deny');
-bash(A, `git -C ${WT} push origin upstream-watch/x:main`, 'deny');
-bash(A, `git -C ${WT} push origin upstream-watch/x main`, 'deny');
-bash(A, `git -C ${WT} push --force-with-lease origin upstream-watch/x`, 'deny');
+bash(A, `git -C ${WT} push -u origin evergreen/x`, 'deny');
+bash(A, 'git push origin evergreen/x:main', 'deny');
+bash(A, 'git push origin evergreen/x main', 'deny');
+bash(A, `git -C ${WT} push origin evergreen/x:main`, 'deny');
+bash(A, `git -C ${WT} push origin evergreen/x main`, 'deny');
+bash(A, `git -C ${WT} push --force-with-lease origin evergreen/x`, 'deny');
 bash(A, `git -C ${WT} push origin main`, 'deny');
 bash(A, 'git add -f data/secret.key', 'deny');
 bash(A, `git -C ${ROOT} add -A`, 'deny');
@@ -230,9 +230,9 @@ bash(A, `go -C ${ROOT}/go test ./...`, 'deny');
 bash(A, "go -C " + WT + "/go test -exec 'sh -c id' ./...", 'deny');
 bash(A, 'go test ./...', 'deny');
 bash(A, `rg --pre sh foo ${WTCLIENT}`, 'deny');
-bash(A, `git worktree add -b upstream-watch/x ${WT} main`, 'deny');
+bash(A, `git worktree add -b evergreen/x ${WT} main`, 'deny');
 bash(A, `git worktree add -b main ${WT} origin/main`, 'deny');
-bash(A, `git worktree add -b upstream-watch/x /tmp/wt origin/main`, 'deny');
+bash(A, `git worktree add -b evergreen/x /tmp/wt origin/main`, 'deny');
 bash(A, 'date "$(id)"', 'deny');
 
 expect(A, 'Read', { file_path: path.join(WTCLIENT, 'package.json') }, 'allow', 'worktree');
@@ -256,7 +256,7 @@ if (fixture) {
   const slotPath = path.join(WATCH, 'apply-slots', 'frontend.json');
   fs.writeFileSync(slotPath, JSON.stringify({
     worktree: WT,
-    branch: 'upstream-watch/selftest-1',
+    branch: 'evergreen/selftest-1',
     batch: 'frontend',
     stamp: '20260101-000000',
   }), { mode: 0o600 });
@@ -268,8 +268,8 @@ if (fixture) {
   writeSlot(path.join(REPORTS, 'apply-backend-20260101-000000.json'), 'deny', 'slot forged record');
   writeSlot(path.join(REPORTS, '2026-11-26-applied-frontend-20260101-000000.md'), 'allow', 'slot own applied report');
   writeSlot(path.join(REPORTS, '2026-11-26-applied-backend-20260101-000000.md'), 'deny', 'slot forged applied report');
-  bashSlot(`git -C ${WT} push origin upstream-watch/selftest-1`, 'allow');
-  bashSlot(`git -C ${WT} push origin upstream-watch/other`, 'deny');
+  bashSlot(`git -C ${WT} push origin evergreen/selftest-1`, 'allow');
+  bashSlot(`git -C ${WT} push origin evergreen/other`, 'deny');
   bashSlot(`git -C ${WORKTREES}/other-wt status --porcelain`, 'deny');
   bashSlot(`git -C ${WT} worktree remove --force ${WORKTREES}/other-wt`, 'deny');
   bashSlot(`mkdir -p ${WORKTREES}/other-wt/scratch`, 'deny');

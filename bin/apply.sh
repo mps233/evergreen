@@ -50,7 +50,7 @@ require_state() {
   fi
   if ! jq -e . "$STATE" >/dev/null 2>&1; then
     log "ERROR: state.json 无法解析：$STATE"
-    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 状态文件损坏" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "evergreen"') 状态文件损坏" \
       --body "state.json 无法解析，流水线已停止；请检查 $STATE" --sound request || true
     return 1
   fi
@@ -236,7 +236,7 @@ sandbox_fail() {
 
 [[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
 for _p in local net git-local git-net; do
-  [[ -r "$UW_GENERATED/sandbox/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+  [[ -r "$UW_GENERATED/sandbox/evergreen-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
 done
 [[ -x "$SANDBOX_PREFIX" ]] || sandbox_fail 'sandbox-prefix.sh 不可执行'
 jq -e --arg p "$SANDBOX_PREFIX" '.env.CLAUDE_CODE_SHELL_PREFIX == $p' "$SETTINGS" >/dev/null 2>&1 \
@@ -281,7 +281,7 @@ MAX_BUDGET="$(uw_cfg '.budgets.apply.maxBudgetUsd // .herdr.applyMaxBudgetUsd //
 # The session's process environment is fixed at start, so the batch it is working
 # on is declared in apply-slots/active.json, which the guard reads.
 uw_agent_available || { log "ERROR: Rex 不可用"; exit 1; }
-export CLAUDE_CODE_SHELL_PREFIX="$SANDBOX_PREFIX" UPSTREAM_WATCH_PROJECT="$UW_SLUG" HERDR_ENV=0
+export CLAUDE_CODE_SHELL_PREFIX="$SANDBOX_PREFIX" EVERGREEN_PROJECT="$UW_SLUG" HERDR_ENV=0
 SESSION="$(uw_session_ensure "$APPLY_TAB" "$ROOT" --permission-mode dontAsk \
   --settings "$SETTINGS" \
   --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \

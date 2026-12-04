@@ -22,7 +22,7 @@ HOME_DIR="${HOME}"
 SENSITIVE_RULES="$(python3 "$TOOL_ROOT/bin/render-sensitive-rules.py" "$UW_PROFILE_JSON" "$UW_PROJECT_ROOT")"
 
 render_sb() {
-  local name="$1" src="$TOOL_ROOT/sandbox/$1.sb.tmpl" out="$SBX/upstream-watch-$1.sb"
+  local name="$1" src="$TOOL_ROOT/sandbox/$1.sb.tmpl" out="$SBX/evergreen-$1.sb"
   [[ -f "$src" ]] || { echo "render: missing template $src" >&2; exit 1; }
   python3 "$TOOL_ROOT/bin/render-template.py" "$src" "$out" 600 \
     "PROJECT=$UW_PROJECT_ROOT" \
@@ -39,7 +39,7 @@ render_prefix() {
   local out="$SBX/sandbox-prefix.sh"
   python3 "$TOOL_ROOT/bin/render-template.py" "$TOOL_ROOT/templates/sandbox-prefix.sh.tmpl" "$out" 500 \
     "TOOL_ROOT=$TOOL_ROOT" "RUNTIME=$UW_RUNTIME_ROOT" \
-    "TMPBASE=/private/tmp/upstream-watch-$UW_SLUG" "SLUG=$UW_SLUG" \
+    "TMPBASE=/private/tmp/evergreen-$UW_SLUG" "SLUG=$UW_SLUG" \
     "GIT_DIR=$UW_PROJECT_ROOT/.git"
   echo "rendered sandbox/sandbox-prefix.sh"
 }
@@ -48,7 +48,7 @@ render_run() {
   local out="$SBX/sandbox-run.sh"
   python3 "$TOOL_ROOT/bin/render-template.py" "$TOOL_ROOT/templates/sandbox-run.sh.tmpl" "$out" 500 \
     "TOOL_ROOT=$TOOL_ROOT" "RUNTIME=$UW_RUNTIME_ROOT" \
-    "TMPBASE=/private/tmp/upstream-watch-$UW_SLUG" "SLUG=$UW_SLUG" \
+    "TMPBASE=/private/tmp/evergreen-$UW_SLUG" "SLUG=$UW_SLUG" \
     "GIT_DIR=$UW_PROJECT_ROOT/.git"
   echo "rendered sandbox/sandbox-run.sh"
 }
@@ -62,7 +62,7 @@ render_settings() {
         --arg guard "$TOOL_ROOT/hooks/run-guard.sh" \
         --arg project "$UW_SLUG" \
     '{
-      env: { CLAUDE_CODE_SHELL_PREFIX: $prefix, UW_PROJECT: $project, UPSTREAM_WATCH_PROJECT: $project },
+      env: { CLAUDE_CODE_SHELL_PREFIX: $prefix, UW_PROJECT: $project, EVERGREEN_PROJECT: $project },
       hooks: {
         PreToolUse: [{
           matcher: "*",
@@ -76,7 +76,7 @@ render_settings() {
   local wout="$SETTINGS_DIR/claude-settings.json"
   jq -n --arg guard "$TOOL_ROOT/hooks/run-guard.sh" --arg project "$UW_SLUG" \
     '{
-      env: { UW_PROJECT: $project, UPSTREAM_WATCH_PROJECT: $project },
+      env: { UW_PROJECT: $project, EVERGREEN_PROJECT: $project },
       hooks: {
         PreToolUse: [{
           matcher: "*",
@@ -90,7 +90,7 @@ render_settings() {
   for pair in "activity-guard.cjs:activity-settings.json" "research-guard.cjs:research-settings.json"; do
     local guard="${pair%%:*}" name="${pair##*:}"
     jq -n --arg g "$guard" --arg root "$TOOL_ROOT" --arg project "$UW_SLUG" \
-      '{env:{UW_PROJECT:$project,UPSTREAM_WATCH_PROJECT:$project},hooks:{PreToolUse:[{matcher:"*",hooks:[{type:"command",command:("/bin/sh " + $root + "/hooks/run-guard.sh " + $g),timeout:15}]}]}}' \
+      '{env:{UW_PROJECT:$project,EVERGREEN_PROJECT:$project},hooks:{PreToolUse:[{matcher:"*",hooks:[{type:"command",command:("/bin/sh " + $root + "/hooks/run-guard.sh " + $g),timeout:15}]}]}}' \
       > "$SETTINGS_DIR/$name.tmp"
     mv "$SETTINGS_DIR/$name.tmp" "$SETTINGS_DIR/$name"; chmod 600 "$SETTINGS_DIR/$name"
     echo "rendered settings/$name"

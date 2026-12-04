@@ -3,7 +3,7 @@
 记录 2026-11-19 从零接入 herdr 并行巡检、worktree 实施、自动合并 main 时**实际走过的错路**。
 每条包含：症状、根因、修复、下次怎么避免。按「以后别再犯」的价值排序。
 
-> 2026-11-28 注：以下 1–28 条记录的是迁移前 in-project 架构（`.agents/upstream-watch`、旧 agent 名、
+> 2026-11-28 注：以下 1–28 条记录的是迁移前 in-project 架构（`.agents/evergreen`、旧 agent 名、
 > 仓库内 `reports/`）。当前路径、agent 名和锁位置以 `AGENTS.md` 与 `bin/` 代码为准；
 > 第 4、25、28 条已按现状补注。
 
@@ -103,7 +103,7 @@
 
 ### 12. 前两个升级 commit 没带 `Co-Authored-By`
 
-- 症状：`upstream-watch/budoux`、`upstream-watch/zustand` 的提交只有一行标题。
+- 症状：`evergreen/budoux`、`evergreen/zustand` 的提交只有一行标题。
 - 根因：第一版 apply prompt 没要求 attribution 尾行。
 - 修复：prompt 已加 `Co-Authored-By: Claude Code <noreply@anthropic.com>`；已有提交不再 force amend。
 - 避免：commit 模板写进 prompt，不靠 agent 自觉。
@@ -141,7 +141,7 @@
 ### 17. 批次分支名被当成 target，导致 decisions 无法标记
 
 - 症状：`npm-batch` 合并成功后，`vite` / `vitest` / `typescript-eslint` 三行仍是 `apply`，下一轮会重复处理。
-- 根因：`merge.sh` 用「分支名去掉 `upstream-watch/`」当 target，但批次分支名和 target 不是一一对应。
+- 根因：`merge.sh` 用「分支名去掉 `evergreen/`」当 target，但批次分支名和 target 不是一一对应。
 - 修复：合并后读该分支的 `apply-<batch>.json`，按其中的 `targets` 数组标记。
 - 避免：凡是「批次」这一层引入的概念，下游所有消费者都要按批次读，不要回头用分支名猜。
 
@@ -159,7 +159,7 @@
 - 修复：
   - 巡检 prompt 分两类标记：`| apply |`（日常维护，自动实施）与 `| review |`（新能力/跨大版本/pinned 工具）。
   - 新增 `classify.sh`：报告里标 `| apply |` 的直接写进 `decisions.md`，不打扰用户。
-  - `| review |` 条目由巡检 agent 在 Upstream Watch tab 直接问用户；回复后写入 `decisions.md`。
+  - `| review |` 条目由巡检 agent 在 Evergreen tab 直接问用户；回复后写入 `decisions.md`。
     2026-11-20 起已删除独立的 `review.sh` / `Upstream Review` tab。
   - `classify.sh` 内置 DENY 列表：scrcpy / MaaCore / maa-cli / MaaResource / ArknightsGameData / islandcn
     永不自动实施，即使报告误标成 `apply`。
@@ -200,7 +200,7 @@
   - `daily.sh` 在 09:09 已经按顺序跑完 review → apply → merge；用户 09:20 才回复，后面没有任何触发器。
   - `apply-prompt.md` 明确写着大版本迁移不在流程内，而这四条恰好是 Vite 8 / TypeScript 6 / Vitest 5 / Tailwind 4。
 - 修复：
-  - 删除独立 review tab/agent，改为巡检 agent 在 Upstream Watch tab 直接问用户。
+  - 删除独立 review tab/agent，改为巡检 agent 在 Evergreen tab 直接问用户。
   - 新增 `apply-on-decision.sh` + launchd `WatchPaths`（`decisions.md`）：文件变化后 debounce、加锁，再执行 apply + merge。
   - `apply-prompt.md` 允许人工 Y 的大版本迁移，但要求先核对 peer、分步迁移、全量验证，失败不提交。
 - 避免：异步人工闸门不能和同一轮 cron 的后续阶段绑死；用户输入写完后必须由文件变化触发下一阶段。
@@ -225,7 +225,7 @@
 
 ### 25. Watch tab 里出现多余空 shell 和错误会话名
 
-- 症状：`Upstream Watch` tab 显示 7 个条目：4 个巡检 agent 加 3 个名为 `La-pluma` 的空 shell；`upstream-runtime` 显示成旧标题 `READY 回复测试`。
+- 症状：`Evergreen` tab 显示 7 个条目：4 个巡检 agent 加 3 个名为 `La-pluma` 的空 shell；`upstream-runtime` 显示成旧标题 `READY 回复测试`。
 - 根因：
   - `watch.sh` 在缺 pane 时会 split，但历史运行留下的空 pane 没有清理。
   - 会话列表使用 pane 的显示标题；`upstream-runtime` 的 terminal topic 来自一次手动测试，后续没有覆盖。
@@ -254,7 +254,7 @@
 
 ### 27. 每日会话里塞进整份 Markdown 指令
 
-- 症状：`Upstream Watch` 会话首条消息是完整 `prompt.md`，含标题、`##`、列表和反引号；手机上很难读，也把规则文本和本轮参数混在一起。
+- 症状：`Evergreen` 会话首条消息是完整 `prompt.md`，含标题、`##`、列表和反引号；手机上很难读，也把规则文本和本轮参数混在一起。
 - 根因：`watch.sh` / `activity-watch.sh` / `research-watch.sh` / `apply.sh` 用 `$(cat prompt.md)` 把整个文件拼进 `herdr agent prompt`。
 - 修复：
   - 会话首条消息只写“请读取并执行 <prompt 文件>”，再列出本轮参数（日期、分组、target、报告路径）。

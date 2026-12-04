@@ -29,7 +29,7 @@ function makeFixture() {
     git: {
       remote: 'origin',
       baseBranch: 'main',
-      branchPrefix: 'upstream-watch/',
+      branchPrefix: 'evergreen/',
       syncLocalMain: false,
       protectedPaths: ['data/', 'go/build/', 'go/Dockerfile', 'docker-compose.yml', 'docker-compose.yaml'],
       commitAttribution: 'Co-Authored-By: Test <test@example.invalid>',
@@ -60,7 +60,7 @@ function makeFixture() {
       agentPrefix: 'uw-test',
       applyAgentPrefix: 'uw-test-apply',
     },
-    launchd: { labelPrefix: 'com.example.upstream-watch', labelSuffixes: {}, jobs: {} },
+    launchd: { labelPrefix: 'com.example.evergreen', labelSuffixes: {}, jobs: {} },
     modules: {
       watch: { enabled: true },
       apply: { enabled: true },
@@ -78,8 +78,8 @@ function makeFixture() {
   const profilePath = path.join(root, 'project.json');
   fs.writeFileSync(profilePath, JSON.stringify(profile, null, 2) + '\n', { mode: 0o600 });
   fs.chmodSync(profilePath, 0o600);
-  process.env.UPSTREAM_WATCH_PROFILE = profilePath;
-  delete process.env.UPSTREAM_WATCH_PROJECT;
+  process.env.EVERGREEN_PROFILE = profilePath;
+  delete process.env.EVERGREEN_PROJECT;
   return { root, project, runtime, profilePath };
 }
 

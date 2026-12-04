@@ -49,7 +49,7 @@ class Fixture:
         profile = {
             "slug": "web-test", "displayName": "Web Test",
             "projectRoot": str(self.project), "runtimeRoot": str(self.runtime),
-            "git": {"remote": "origin", "baseBranch": "main", "branchPrefix": "upstream-watch/",
+            "git": {"remote": "origin", "baseBranch": "main", "branchPrefix": "evergreen/",
                     "syncLocalMain": False},
             "policy": {"searchRoots": ["client"], "sensitivePaths": ["data/"], "denyAutoApply": []},
             "herdr": {"workspace": "test", "tabs": {}, "agentPrefix": "uw-test"},
@@ -75,10 +75,10 @@ class Fixture:
         (self.runtime / "decisions.md").write_text("", encoding="utf-8")
         self.env = {
             **os.environ,
-            "UPSTREAM_WATCH_PROFILE": str(self.profile),
+            "EVERGREEN_PROFILE": str(self.profile),
             "UW_WEB_ALLOW_PRIVATE": "1",
         }
-        self.env.pop("UPSTREAM_WATCH_PROJECT", None)
+        self.env.pop("EVERGREEN_PROJECT", None)
 
     def run(self, *args, stdin=None, timeout=60):
         return subprocess.run([sys.executable, *args], input=stdin, text=True,
@@ -230,7 +230,7 @@ class DashboardTests(unittest.TestCase):
     def test_summary_and_page(self):
         status, body = self.get("/")
         self.assertEqual(status, 200)
-        self.assertIn("Upstream Watch", body)
+        self.assertIn("Evergreen", body)
         status, body = self.get("/api/summary")
         self.assertEqual(status, 200)
         data = json.loads(body)

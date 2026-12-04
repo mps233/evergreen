@@ -19,7 +19,7 @@ case "$profile" in local|net) ;; *) echo 'invalid profile' >&2; exit 2 ;; esac
 ROOT="$RUNTIME/$stage-worktree"
 [ -x "$SANDBOX_EXEC" ] || { echo 'UW_SANDBOX_UNAVAILABLE' >&2; exit 126; }
 [ -d "$ROOT" ] || { echo "UW_SANDBOX_WORKTREE_MISSING: $ROOT" >&2; exit 126; }
-PROFILE="$SBX_DIR/upstream-watch-$profile.sb"
+PROFILE="$SBX_DIR/evergreen-$profile.sb"
 [ -r "$PROFILE" ] || { echo "UW_SANDBOX_PROFILE_MISSING: $PROFILE" >&2; exit 126; }
 
 mkdir -p "$BASE" "$RUNTIME/cache/go-build" "$RUNTIME/cache/go-mod" "$RUNTIME/cache/go-path" "$RUNTIME/cache/npm" 2>/dev/null || true

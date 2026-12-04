@@ -22,7 +22,7 @@ TODAY="$(date +%F)"
 unset UW_PROFILE_JSON UW_PROJECT_ROOT UW_RUNTIME_ROOT UW_REPORTS UW_STATE \
   UW_DECISIONS UW_LOGS UW_PARTIALS UW_WORKTREES UW_MERGE_WT UW_ROLLBACK_WT \
   UW_CACHE UW_GENERATED UW_LOCKS UW_SLUG UW_TARGETS UW_TOOL_ROOT \
-  UPSTREAM_WATCH_PROFILE UPSTREAM_WATCH_PROJECT \
+  EVERGREEN_PROFILE EVERGREEN_PROJECT \
   UPSTREAM_DECISIONS_FILE UPSTREAM_REPORTS_DIR UPSTREAM_PROPOSAL_DIR
 
 PASS=0
@@ -71,9 +71,9 @@ write_profile() {
       slug: $slug,
       projectRoot: $project,
       runtimeRoot: $runtime,
-      git: {remote: "origin", baseBranch: "main", branchPrefix: "upstream-watch/"},
+      git: {remote: "origin", baseBranch: "main", branchPrefix: "evergreen/"},
       herdr: {workspace: "selftest", tabs: {}},
-      launchd: {labelPrefix: "com.example.upstream-watch.selftest", jobs: {}},
+      launchd: {labelPrefix: "com.example.evergreen.selftest", jobs: {}},
       packageManagers: {npm: {workdir: "client"}, go: {workdir: "go"}},
       ecosystems: {},
       targets: {},
@@ -93,7 +93,7 @@ write_profile "$SYNC_ROOT/project.json" selftest-sync "$SYNC_ROOT/project" "$SYN
 mkdir -p "$SYNC_ROOT/runtime/logs"
 git -C "$SYNC_ROOT/project" fetch origin main >/dev/null 2>&1
 
-run_capture sync env UPSTREAM_WATCH_PROFILE="$SYNC_ROOT/project.json" \
+run_capture sync env EVERGREEN_PROFILE="$SYNC_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/sync-local-main.sh"
 
 SYNC_LOCAL="$(git -C "$SYNC_ROOT/project" rev-parse HEAD 2>/dev/null || true)"
@@ -123,7 +123,7 @@ mkdir -p "$GC_ROOT/runtime/logs" "$GC_ROOT/runtime/worktrees" "$GC_ROOT/runtime/
 printf 'x\n' > "$GC_ROOT/runtime/merge-worktree/client/node_modules/x"
 printf 'x\n' > "$GC_ROOT/runtime/merge-worktree/.npm-cache/x"
 
-run_capture gc-locked env UPSTREAM_WATCH_PROFILE="$GC_ROOT/project.json" \
+run_capture gc-locked env EVERGREEN_PROFILE="$GC_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/gc.sh" --apply --days 0
 if [[ -d "$GC_ROOT/runtime/merge-worktree/client/node_modules" ]]; then
   pass
@@ -133,7 +133,7 @@ fi
 has 'gc lock log' "$GC_ROOT/runtime/logs/gc-$TODAY.log" '流水线锁'
 
 rmdir "$GC_ROOT/runtime/locks/.merge.lock"
-run_capture gc env UPSTREAM_WATCH_PROFILE="$GC_ROOT/project.json" \
+run_capture gc env EVERGREEN_PROFILE="$GC_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/gc.sh" --apply --days 0
 if [[ ! -d "$GC_ROOT/runtime/merge-worktree/client/node_modules" ]]; then
   pass
@@ -166,13 +166,13 @@ mv "$WATCH_ROOT/project.json.tmp" "$WATCH_ROOT/project.json"
 mkdir -p "$WATCH_ROOT/runtime/logs"
 printf '{"enabled":true}\n' > "$WATCH_ROOT/runtime/state.json"
 
-run_capture watch-dry-run env UPSTREAM_WATCH_PROFILE="$WATCH_ROOT/project.json" \
+run_capture watch-dry-run env EVERGREEN_PROFILE="$WATCH_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/watch.sh" --dry-run --group selftest
 has 'watch dry-run state' "$TMP/watch-dry-run.out" 'state='
 has 'watch dry-run decisions' "$TMP/watch-dry-run.out" 'decisions='
 
 mkdir -p "$WATCH_ROOT/runtime/locks/.watch.lock"
-run_capture watch-lock env UPSTREAM_WATCH_PROFILE="$WATCH_ROOT/project.json" \
+run_capture watch-lock env EVERGREEN_PROFILE="$WATCH_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/watch.sh" --group selftest
 has 'watch lock log' "$TMP/watch-lock.out" '已有巡检在运行'
 if [[ -d "$WATCH_ROOT/runtime/locks/.watch.lock" ]]; then
@@ -226,7 +226,7 @@ CMDSTUB
 chmod +x "$FAKE_HERDR/herdr"
 
 run_capture apply-tab env PATH="$FAKE_HERDR:$PATH" \
-  UPSTREAM_WATCH_PROFILE="$TAB_ROOT/project.json" \
+  EVERGREEN_PROFILE="$TAB_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/apply.sh" --dry-run
 if grep -q 'w9:NEW' "$TMP/apply-tab.out" 2>/dev/null; then
   bad 'apply created a new tab although an agent tab was available'
@@ -240,7 +240,7 @@ MERGE_ROOT="$TMP/merge"
 make_repo "$MERGE_ROOT"
 git -C "$MERGE_ROOT/project" fetch origin main >/dev/null 2>&1
 git -C "$MERGE_ROOT/project" merge --ff-only origin/main >/dev/null 2>&1
-MERGE_BRANCH="upstream-watch/frontend-20260101-000000"
+MERGE_BRANCH="evergreen/frontend-20260101-000000"
 MERGE_SHA="$(git -C "$MERGE_ROOT/project" rev-parse origin/main)"
 git -C "$MERGE_ROOT/project" branch "$MERGE_BRANCH" origin/main >/dev/null 2>&1
 git -C "$MERGE_ROOT/project" push origin "$MERGE_BRANCH" >/dev/null 2>&1
@@ -258,7 +258,7 @@ jq -n --arg branch "$MERGE_BRANCH" --arg commit "$MERGE_SHA" \
     commit: $commit, status: "ok"}' \
   > "$MERGE_ROOT/runtime/reports/apply-frontend-20260101-000000.json"
 
-run_capture merge-backfill env UPSTREAM_WATCH_PROFILE="$MERGE_ROOT/project.json" \
+run_capture merge-backfill env EVERGREEN_PROFILE="$MERGE_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/merge.sh" --no-push
 has 'merge backfill log' "$TMP/merge-backfill.out" '已回写'
 has 'merge decisions done' "$MERGE_ROOT/runtime/decisions.md" '| done |'
@@ -275,7 +275,7 @@ CLEAN_ROOT="$TMP/merge-clean"
 make_repo "$CLEAN_ROOT"
 git -C "$CLEAN_ROOT/project" fetch origin main >/dev/null 2>&1
 git -C "$CLEAN_ROOT/project" reset --hard origin/main >/dev/null 2>&1
-CLEAN_BRANCH="upstream-watch/frontend-20260102-000000"
+CLEAN_BRANCH="evergreen/frontend-20260102-000000"
 git -C "$CLEAN_ROOT/project" checkout -b "$CLEAN_BRANCH" origin/main >/dev/null 2>&1
 printf 'changed\n' >> "$CLEAN_ROOT/project/file.txt"
 git -C "$CLEAN_ROOT/project" add file.txt >/dev/null 2>&1
@@ -301,9 +301,9 @@ jq -n --arg branch "$CLEAN_BRANCH" --arg commit "$CLEAN_SHA" \
 # Stub the sandbox wrapper so verification is instant and deterministic.
 printf '#!/bin/sh\nexit 0\n' > "$CLEAN_ROOT/runtime/generated/sandbox/sandbox-run.sh"
 chmod +x "$CLEAN_ROOT/runtime/generated/sandbox/sandbox-run.sh"
-for p in local net; do : > "$CLEAN_ROOT/runtime/generated/sandbox/upstream-watch-$p.sb"; done
+for p in local net; do : > "$CLEAN_ROOT/runtime/generated/sandbox/evergreen-$p.sb"; done
 
-run_capture merge-clean env UPSTREAM_WATCH_PROFILE="$CLEAN_ROOT/project.json" \
+run_capture merge-clean env EVERGREEN_PROFILE="$CLEAN_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/merge.sh" --no-push
 has 'merge clean diff reaches verification' "$TMP/merge-clean.out" '开始验证合并结果'
 has 'merge clean diff completes' "$TMP/merge-clean.out" 'no-push'
@@ -324,7 +324,7 @@ jq '.modules = {watch: {enabled: true}, web: {enabled: false}}' \
 mv "$DAY_ROOT/project.json.tmp" "$DAY_ROOT/project.json"
 printf '{"enabled":tr' > "$DAY_ROOT/runtime/state.json"   # corrupt on purpose
 : > "$DAY_ROOT/runtime/decisions.md"
-if env UPSTREAM_WATCH_PROFILE="$DAY_ROOT/project.json" bash "$TOOL_ROOT/bin/daily.sh" \
+if env EVERGREEN_PROFILE="$DAY_ROOT/project.json" bash "$TOOL_ROOT/bin/daily.sh" \
     >"$TMP/daily-fail.out" 2>&1; then
   bad 'daily.sh exited 0 despite a failed step'
 else
@@ -349,7 +349,7 @@ mv "$SY_ROOT/project.json.tmp" "$SY_ROOT/project.json"
 printf '{"enabled":true,"targets":{"react":{"installed":"19.3.1"},"lucide":{"installed":"1.82.0"}}}\n' \
   > "$SY_ROOT/runtime/state.json"
 
-if env UPSTREAM_WATCH_PROJECT="" UPSTREAM_WATCH_PROFILE="$SY_ROOT/project.json" \
+if env EVERGREEN_PROJECT="" EVERGREEN_PROFILE="$SY_ROOT/project.json" \
     python3 "$TOOL_ROOT/bin/sync-installed.py" >"$TMP/sync-removed.out" 2>&1; then
   pass
 else
@@ -372,7 +372,7 @@ printf '{"enabled":true,"autoApply":false,"autoMergeToMain":false,"targets":{}}\
 : > "$PW_ROOT/runtime/decisions.md"
 printf -- '- lucide | 1.84.0 | review | removed dependency\n' \
   > "$PW_ROOT/runtime/reports/decisions-proposed-2026-12-02-frontend-ui.md"
-run_capture pending-removed env UPSTREAM_WATCH_PROFILE="$PW_ROOT/project.json" \
+run_capture pending-removed env EVERGREEN_PROFILE="$PW_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/pending.sh"
 if grep -q 'lucide' "$TMP/pending-removed.out"; then
   bad 'pending still lists a target that left the watchlist'
@@ -396,7 +396,7 @@ printf -- '- vite | 8.4.1 | review | up\n' \
 printf -- '- vite | 8.4.1 | Y | ok\n- letmein | 1.0.0 | Y | unknown target\n- vite | 9.9.9 | Y | not proposed\n- MaaCore | 6.23.3 | Y | pinned\n' \
   > "$RP_ROOT/runtime/reports/decisions-reply-2026-12-02-frontend-ui.md"
 
-run_capture replies env UPSTREAM_WATCH_PROFILE="$RP_ROOT/project.json" \
+run_capture replies env EVERGREEN_PROFILE="$RP_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/consume-replies.sh"
 has 'reply became an apply decision' "$RP_ROOT/runtime/decisions.md" '| vite | 8.4.1 | apply |'
 if grep -q 'letmein' "$RP_ROOT/runtime/decisions.md"; then
@@ -420,7 +420,7 @@ if ls "$RP_ROOT/runtime/reports/archive/"decisions-reply-* >/dev/null 2>&1; then
 else
   bad 'consumed reply file was not archived'
 fi
-run_capture replies-again env UPSTREAM_WATCH_PROFILE="$RP_ROOT/project.json" \
+run_capture replies-again env EVERGREEN_PROFILE="$RP_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/consume-replies.sh"
 [[ "$(grep -c '| vite | 8.4.1 |' "$RP_ROOT/runtime/decisions.md")" == "1" ]] \
   && pass || bad 'reply was applied twice'
@@ -447,7 +447,7 @@ for spec in \
   "find . -name '*.ts':allow"; do
   cmd="${spec%:*}"
   want="${spec##*:}"
-  got="$(env UPSTREAM_WATCH_PROFILE="$UP_ROOT/project.json" \
+  got="$(env EVERGREEN_PROFILE="$UP_ROOT/project.json" \
     CLAUDE_CODE_SHELL_PREFIX="$UP_ROOT/runtime/generated/sandbox/sandbox-prefix.sh" \
     UW_APPLY_WORKTREE="$WT" \
     node "$TOOL_ROOT/hooks/apply-guard.cjs" <<EOF 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "ERR"' 2>/dev/null
@@ -457,7 +457,7 @@ EOF
   if [[ "$got" == "$want" ]]; then pass; else bad "guard $cmd: want $want got ${got:-none}"; fi
 done
 # The upload/overwrite flags stay denied.
-got="$(env UPSTREAM_WATCH_PROFILE="$UP_ROOT/project.json" \
+got="$(env EVERGREEN_PROFILE="$UP_ROOT/project.json" \
   CLAUDE_CODE_SHELL_PREFIX="$UP_ROOT/runtime/generated/sandbox/sandbox-prefix.sh" \
   UW_APPLY_WORKTREE="$WT" \
   node "$TOOL_ROOT/hooks/apply-guard.cjs" <<EOF 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "ERR"' 2>/dev/null
@@ -472,7 +472,7 @@ EOF
 SLOTS="$UP_ROOT/runtime/apply-slots"
 mkdir -p "$SLOTS"
 cat > "$SLOTS/front.json" <<EOF
-{"worktree":"$WT","branch":"upstream-watch/front-20261203-120000","batch":"front","stamp":"20261203-120000"}
+{"worktree":"$WT","branch":"evergreen/front-20261203-120000","batch":"front","stamp":"20261203-120000"}
 EOF
 printf '{"slot":"front"}\n' > "$SLOTS/active.json"
 for spec in \
@@ -480,7 +480,7 @@ for spec in \
   "git -C /tmp status:deny"; do
   cmd="${spec%:*}"
   want="${spec##*:}"
-  got="$(env UPSTREAM_WATCH_PROFILE="$UP_ROOT/project.json" \
+  got="$(env EVERGREEN_PROFILE="$UP_ROOT/project.json" \
     CLAUDE_CODE_SHELL_PREFIX="$UP_ROOT/runtime/generated/sandbox/sandbox-prefix.sh" \
     node "$TOOL_ROOT/hooks/apply-guard.cjs" <<EOF 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "ERR"' 2>/dev/null
 {"tool_name":"Bash","tool_input":{"command":"$cmd"}}
@@ -509,12 +509,12 @@ printf '{"enabled":true,"autoApply":true,"autoMergeToMain":true,"targets":{}}\n'
   > "$AM_ROOT/runtime/state.json"
 printf -- '- 2026-12-03 | x | 1.0.1 | apply | selftest\n' > "$AM_ROOT/runtime/decisions.md"
 # A record the guard/merge will accept; apply is stubbed out by an empty batch.
-jq -n '{batch:"frontend", branch:"upstream-watch/frontend-20260103-000000",
+jq -n '{batch:"frontend", branch:"evergreen/frontend-20260103-000000",
         targets:["x"], versions:{x:"1.0.1"}, status:"ok"}' \
   > "$AM_ROOT/runtime/reports/apply-frontend-20260103-000000.json"
 
 # No pending apply work => apply must exit 0 and must NOT print a merge.
-run_capture apply-no-work env UPSTREAM_WATCH_PROFILE="$AM_ROOT/project.json" \
+run_capture apply-no-work env EVERGREEN_PROFILE="$AM_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/apply.sh"
 if grep -q '开始合并' "$TMP/apply-no-work.out"; then
   bad 'apply started a merge with no batch to apply'
@@ -525,7 +525,7 @@ fi
 # policy.autoMergeAfterApply=false must suppress the merge even with a batch.
 jq '.policy.autoMergeAfterApply = false' "$AM_ROOT/project.json" \
   > "$AM_ROOT/project.json.tmp" && mv "$AM_ROOT/project.json.tmp" "$AM_ROOT/project.json"
-run_capture apply-nomerge env UPSTREAM_WATCH_PROFILE="$AM_ROOT/project.json" \
+run_capture apply-nomerge env EVERGREEN_PROFILE="$AM_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/apply.sh"
 if grep -q '开始合并' "$TMP/apply-nomerge.out"; then
   bad 'autoMergeAfterApply=false still merged'
@@ -551,7 +551,7 @@ with open(sys.argv[1], 'wb') as fh:
     plistlib.dump({"Label": "com.example.selftest.old"}, fh)
 PY
 
-run_capture render env UPSTREAM_WATCH_PROFILE="$RENDER_ROOT/project.json" \
+run_capture render env EVERGREEN_PROFILE="$RENDER_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/render-runtime.sh"
 if [[ -f "$RENDER_ROOT/runtime/generated/launchd/com.example.selftest.daily.plist" ]]; then
   pass
@@ -579,7 +579,7 @@ SH
 chmod +x "$FAKEBIN/launchctl"
 LAUNCHCTL_LOG="$RENDER_ROOT/launchctl.log"
 run_capture launchd-install env HOME="$RENDER_ROOT/home" PATH="$FAKEBIN:$PATH" \
-  LAUNCHCTL_LOG="$LAUNCHCTL_LOG" UPSTREAM_WATCH_PROFILE="$RENDER_ROOT/project.json" \
+  LAUNCHCTL_LOG="$LAUNCHCTL_LOG" EVERGREEN_PROFILE="$RENDER_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/launchd.sh" install
 has 'launchd prune log' "$LAUNCHCTL_LOG" 'com.example.selftest.old'
 has 'launchd removed stale' "$TMP/launchd-install.out" 'removed stale com.example.selftest.old'
@@ -598,12 +598,12 @@ git -C "$RB_ROOT/project" merge --ff-only origin/main >/dev/null 2>&1
 RB_SHA="$(git -C "$RB_ROOT/project" rev-parse HEAD)"
 write_profile "$RB_ROOT/project.json" selftest-rollback "$RB_ROOT/project" "$RB_ROOT/runtime"
 mkdir -p "$RB_ROOT/runtime/logs" "$RB_ROOT/runtime/generated/sandbox"
-: > "$RB_ROOT/runtime/generated/sandbox/upstream-watch-local.sb"
-: > "$RB_ROOT/runtime/generated/sandbox/upstream-watch-net.sb"
+: > "$RB_ROOT/runtime/generated/sandbox/evergreen-local.sb"
+: > "$RB_ROOT/runtime/generated/sandbox/evergreen-net.sb"
 printf '#!/bin/sh\nexit 0\n' > "$RB_ROOT/runtime/generated/sandbox/sandbox-run.sh"
 chmod +x "$RB_ROOT/runtime/generated/sandbox/sandbox-run.sh"
 
-run_capture rollback env UPSTREAM_WATCH_PROFILE="$RB_ROOT/project.json" \
+run_capture rollback env EVERGREEN_PROFILE="$RB_ROOT/project.json" \
   bash "$TOOL_ROOT/bin/rollback.sh" "$RB_SHA"
 has 'rollback verification output' "$TMP/rollback.out" '验证通过，未推送'
 if grep -q 'unbound variable' "$TMP/rollback.out" 2>/dev/null; then
@@ -648,7 +648,7 @@ mkdir -p "$CS_ROOT/runtime/reports" "$CS_ROOT/runtime/logs" "$CS_ROOT/runtime/lo
 printf '{"enabled":tr' > "$CS_ROOT/runtime/state.json"
 write_profile "$CS_ROOT/project.json" corrupt "$CS_ROOT/project" "$CS_ROOT/runtime"
 for entry in watch apply merge; do
-  if env UPSTREAM_WATCH_PROFILE="$CS_ROOT/project.json" bash "$TOOL_ROOT/bin/$entry.sh" \
+  if env EVERGREEN_PROFILE="$CS_ROOT/project.json" bash "$TOOL_ROOT/bin/$entry.sh" \
       >"$TMP/corrupt-$entry.out" 2>&1; then
     bad "$entry.sh exited 0 on corrupt state.json"
   else
@@ -681,7 +681,7 @@ PYEOF
 mkdir -p "$WW_ROOT/fakebin"
 printf '#!/bin/sh\necho "web-watch.py: simulated crash" >&2\nexit 9\n' > "$WW_ROOT/fakebin/python3"
 chmod +x "$WW_ROOT/fakebin/python3"
-if env UPSTREAM_WATCH_PROFILE="$WW_ROOT/project.json" PATH="$WW_ROOT/fakebin:$PATH" \
+if env EVERGREEN_PROFILE="$WW_ROOT/project.json" PATH="$WW_ROOT/fakebin:$PATH" \
    bash "$TOOL_ROOT/bin/web-watch.sh" >"$TMP/web-fail.out" 2>&1; then
   bad 'web-watch.sh exited 0 without a valid checker result'
 else
@@ -704,7 +704,7 @@ mkdir -p "$SW_ROOT/runtime/logs" "$SW_ROOT/runtime/reports"
 cp "$CS_ROOT/project.json" "$SW_ROOT/project.json"
 printf '{"enabled":true,"autoApply":false,"autoMergeToMain":false,"targets":{}}\n' > "$SW_ROOT/runtime/state.json"
 : > "$SW_ROOT/runtime/decisions.md"
-dg() { env UPSTREAM_WATCH_PROFILE="$SW_ROOT/project.json" bash "$TOOL_ROOT/bin/status-watch.sh" --dry-run 2>&1 | sed -n 's/^digest: //p'; }
+dg() { env EVERGREEN_PROFILE="$SW_ROOT/project.json" bash "$TOOL_ROOT/bin/status-watch.sh" --dry-run 2>&1 | sed -n 's/^digest: //p'; }
 D1="$(dg)"; D2="$(dg)"
 [[ -n "$D1" && "$D1" == "$D2" ]] && pass || bad "status-watch digest is unstable ($D1 vs $D2)"
 

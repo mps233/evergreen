@@ -43,7 +43,7 @@ require_state() {
   fi
   if ! jq -e . "$STATE" >/dev/null 2>&1; then
     log "ERROR: state.json 无法解析：$STATE"
-    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 状态文件损坏" \
+    bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "evergreen"') 状态文件损坏" \
       --body "state.json 无法解析，流水线已停止；请检查 $STATE" --sound request || true
     return 1
   fi
@@ -371,7 +371,7 @@ sandbox_fail() {
 }
 [[ -x /usr/bin/sandbox-exec ]] || sandbox_fail 'sandbox-exec 不可用'
 for _p in local net; do
-  [[ -r "$UW_GENERATED/sandbox/upstream-watch-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
+  [[ -r "$UW_GENERATED/sandbox/evergreen-$_p.sb" ]] || sandbox_fail "缺少 sandbox profile: $_p"
 done
 [[ -x "$SANDBOX_RUN" ]] || sandbox_fail 'sandbox-run.sh 不可执行'
 "$SANDBOX_RUN" merge local /usr/bin/true >/dev/null 2>&1 || sandbox_fail 'sandbox-run merge preflight 失败'
@@ -414,7 +414,7 @@ DOCKER_ENABLED="$(uw_cfg 'if .verify.docker.enabled == null then false else .ver
 if [[ "$DOCKER_ENABLED" == "true" ]]; then
   DOCKER_FILE="$(uw_cfg '.verify.docker.file // "Dockerfile"')"
   DOCKER_TARGET="$(uw_cfg '.verify.docker.target // ""')"
-  DOCKER_TAG="$(uw_cfg '.verify.docker.tagPrefix // "upstream-watch-preflight"')-$$"
+  DOCKER_TAG="$(uw_cfg '.verify.docker.tagPrefix // "evergreen-preflight"')-$$"
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     log "  · Docker 预演（$DOCKER_FILE${DOCKER_TARGET:+ --target $DOCKER_TARGET}）"
     docker_args=(-f "$DOCKER_FILE")

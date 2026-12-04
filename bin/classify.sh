@@ -3,7 +3,7 @@
 # 直接写入 decisions.md 的 apply 行，不需要人工裁决。
 #
 # 安全边界：
-#   - 只处理 `| apply |` 标题，`| review |` 留给巡检 agent 在 Upstream Watch tab 直接问用户。
+#   - 只处理 `| apply |` 标题，`| review |` 留给巡检 agent 在 Evergreen tab 直接问用户。
 #   - pinned / vendored 目标永远不自动实施。
 #   - 同一 target + 版本已有决定时不重复写入。
 set -euo pipefail

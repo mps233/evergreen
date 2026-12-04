@@ -2,7 +2,7 @@
 # Shared helpers for running work inside a module's Rex session.
 #
 # The model the operator sees in the Rex app: one Rex session per module
-# ("Upstream Watch", "Upstream Apply", "Arknights Activity", "Tech Research").
+# ("Evergreen", "Upstream Apply", "Arknights Activity", "Tech Research").
 # Rounds type their prompt into that session's terminal and the turn runs
 # there, so everything a module does is readable in one place and the session
 # list never grows. The Rex server owns the sessions, so quitting an app does
@@ -120,7 +120,7 @@ uw_session_ensure() {
   local slug sid bid wid out i status alive=0
 
   slug="$(uw_rex_slug "$label")"
-  [[ -n "$slug" ]] || slug="upstream-watch"
+  [[ -n "$slug" ]] || slug="evergreen"
 
   sid="$(uw_rex_session_get session_id)"
   if uw_rex_session_alive "$sid"; then
@@ -148,7 +148,7 @@ uw_session_ensure() {
   fi
 
   local cmd=(/usr/bin/env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_NOTES_DIR \
-    PATH="$UW_SESSION_PATH" "UPSTREAM_WATCH_PROJECT=${UW_SLUG:-}" HERDR_ENV=0 \
+    PATH="$UW_SESSION_PATH" "EVERGREEN_PROJECT=${UW_SLUG:-}" HERDR_ENV=0 \
     "$UW_CLAUDE_BIN" "$@")
 
   if (( alive )); then

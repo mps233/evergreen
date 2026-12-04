@@ -1,5 +1,5 @@
 #!/opt/homebrew/bin/bash
-# One-screen health/status for the upstream-watch pipeline.
+# One-screen health/status for the evergreen pipeline.
 # Read-only. Exit 0 = OK, 1 = warnings, 2 = failures.
 
 set -uo pipefail
@@ -20,7 +20,7 @@ info() { printf 'INFO   %s\n' "$1"; }
 warn() { printf 'WARN   %s\n' "$1"; WARNINGS=$((WARNINGS + 1)); }
 fail() { printf 'FAIL   %s\n' "$1"; FAILURES=$((FAILURES + 1)); }
 
-printf '%s 上游维护状态  %s\n' "$(uw_cfg .displayName 2>/dev/null || echo upstream-watch)" "$(date '+%Y-%m-%d %H:%M:%S')"
+printf '%s 上游维护状态  %s\n' "$(uw_cfg .displayName 2>/dev/null || echo evergreen)" "$(date '+%Y-%m-%d %H:%M:%S')"
 printf '%s\n' '────────────────────────────────────────────────────────────'
 
 if ! jq -e . "$STATE" >/dev/null 2>&1; then
@@ -223,7 +223,7 @@ SANDBOX_OK=1
 [[ -x "$SBX_PREFIX" ]] || SANDBOX_OK=0
 [[ -x "$SBX_RUN" ]] || SANDBOX_OK=0
 for _p in local net git-local git-net; do
-  [[ -r "$SBX_DIR/upstream-watch-$_p.sb" ]] || SANDBOX_OK=0
+  [[ -r "$SBX_DIR/evergreen-$_p.sb" ]] || SANDBOX_OK=0
 done
 if (( SANDBOX_OK )); then
   if "$SBX_PREFIX" /usr/bin/true >/dev/null 2>&1; then

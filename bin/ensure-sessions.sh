@@ -63,7 +63,7 @@ if module_enabled research; then
     --max-budget-usd "$(uw_cfg '.budgets.research.maxBudgetUsd // 2')"
 fi
 if module_enabled apply; then
-  export CLAUDE_CODE_SHELL_PREFIX="$UW_GENERATED/sandbox/sandbox-prefix.sh" UPSTREAM_WATCH_PROJECT="$UW_SLUG" HERDR_ENV=0
+  export CLAUDE_CODE_SHELL_PREFIX="$UW_GENERATED/sandbox/sandbox-prefix.sh" EVERGREEN_PROJECT="$UW_SLUG" HERDR_ENV=0
   UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.apply // .herdr.tabs.apply')"
   ensure "$(uw_cfg .herdr.tabs.apply)" "$UW_GENERATED/settings/apply-settings.json" \
     --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \

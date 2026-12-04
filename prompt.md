@@ -17,7 +17,7 @@
 
 ## 每轮步骤
 
-1. 读 `.agents/upstream-watch/watchlist.md`、`state.json`、`decisions.md`。
+1. 读 `.agents/evergreen/watchlist.md`、`state.json`、`decisions.md`。
 2. 对清单里每个 target：
    - 取上游版本（顺序很重要，npm 包不要用 GitHub tag 推测）：
      - npm：`npm view <pkg> version dist-tags --json`（现在守卫已放行只读查询）
@@ -106,7 +106,7 @@ _收到报告后直接在本会话回复 Y/N/W；巡检 agent 已在报告阶段
 - 提案文件 `reports/decisions-proposed-<日期>-<分组>.md` 在报告阶段已经写好；**不要写 `decisions.md`**，
   也不要运行 `decide.sh`。
 - 在回复里给出用户可以复制执行的命令（版本可省略，`decide.sh` 会自动从提案/报告取）：
-  `bash /Users/miaopasi/La-pluma/.agents/upstream-watch/bin/decide.sh <target> Y "同意"`
+  `bash /Users/miaopasi/La-pluma/.agents/evergreen/bin/decide.sh <target> Y "同意"`
   （N=ignore，W=watch；pinned/external 用 M=manual）
 - 不要自行替用户决定，也不要修改产品代码。
 - 写完后输出一行：REVIEW DONE

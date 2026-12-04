@@ -20,7 +20,7 @@ pass(){ PASS=$((PASS+1)); }; bad(){ FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; 
 
 for p in local net git-local git-net; do
   if /usr/bin/sandbox-exec -D WT="$UW_WORKTREES" -D CACHE="$UW_CACHE" -D TMPBASE="$TMPBASE" \
-      -D GIT_DIR="$UW_PROJECT_ROOT/.git" -f "$SBX/upstream-watch-$p.sb" /usr/bin/true 2>/dev/null; then pass; else bad "compile $p"; fi
+      -D GIT_DIR="$UW_PROJECT_ROOT/.git" -f "$SBX/evergreen-$p.sb" /usr/bin/true 2>/dev/null; then pass; else bad "compile $p"; fi
 done
 
 # containment: writes outside the project/worktrees and reads of secrets must fail
@@ -45,7 +45,7 @@ if "$SBX/sandbox-prefix.sh" /bin/date >/dev/null 2>&1; then pass; else bad 'date
 GH_HOSTS="$HOME/.config/gh/hosts.yml"
 if [[ -r "$GH_HOSTS" ]]; then
   _sbx_cat() { /usr/bin/sandbox-exec -D WT="$UW_WORKTREES" -D CACHE="$UW_CACHE" -D TMPBASE="$TMPBASE" \
-      -D GIT_DIR="$UW_PROJECT_ROOT/.git" -f "$SBX/upstream-watch-git-net.sb" /bin/cat "$1"; }
+      -D GIT_DIR="$UW_PROJECT_ROOT/.git" -f "$SBX/evergreen-git-net.sb" /bin/cat "$1"; }
   _sbx_cat "$GH_HOSTS" >/dev/null 2>&1 && pass || bad 'gh hosts.yml unreadable in git-net'
   # gh's credential helper needs config.yml + hosts.yml; other gh files stay denied.
   _sbx_cat "$HOME/.config/gh/config.yml" >/dev/null 2>&1 && pass || bad 'gh config.yml unreadable in git-net'

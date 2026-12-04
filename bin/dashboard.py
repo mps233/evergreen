@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local dashboard for upstream-watch.
+"""Local dashboard for evergreen.
 
 Status, managed web sources, and an explicit watch trigger. Binds 127.0.0.1;
 state-changing POSTs require a same-origin request and the X-UW-Dashboard header.
@@ -25,8 +25,8 @@ MAX_BODY = 64 * 1024
 
 
 def _profile_path() -> Path:
-    name = os.environ.get("UPSTREAM_WATCH_PROFILE") or os.environ.get("UPSTREAM_WATCH_PROJECT")
-    base = Path.home() / ".config" / "upstream-watch"
+    name = os.environ.get("EVERGREEN_PROFILE") or os.environ.get("EVERGREEN_PROJECT")
+    base = Path.home() / ".config" / "evergreen"
     if name:
         candidate = Path(name)
         if candidate.is_file():
@@ -41,7 +41,7 @@ def _profile_path() -> Path:
 
 
 PROFILE = Path(os.environ.get("UW_PROFILE_JSON") or _profile_path()).resolve()
-os.environ.setdefault("UPSTREAM_WATCH_PROFILE", str(PROFILE))
+os.environ.setdefault("EVERGREEN_PROFILE", str(PROFILE))
 PROFILE_DATA = json.loads(PROFILE.read_text(encoding="utf-8"))
 ROOT = Path(os.environ.get("UW_PROJECT_ROOT") or PROFILE_DATA["projectRoot"]).resolve()
 RUNTIME = Path(os.environ.get("UW_RUNTIME_ROOT") or PROFILE_DATA["runtimeRoot"]).resolve()
@@ -399,7 +399,7 @@ def main() -> int:
     args = ap.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     url = f"http://127.0.0.1:{args.port}/"
-    print(f"upstream-watch dashboard: {url}")
+    print(f"evergreen dashboard: {url}")
     print(f"profile: {PROFILE_DATA.get('displayName') or PROFILE_DATA.get('slug')}")
     if not args.no_open:
         try:

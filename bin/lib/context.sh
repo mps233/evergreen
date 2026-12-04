@@ -3,9 +3,9 @@
 # Sourced by every entry point. Does not mutate the repository.
 #
 # Resolution order:
-#   UPSTREAM_WATCH_PROFILE (absolute project.json path)
-#   UPSTREAM_WATCH_PROJECT (project directory name)
-#   ~/.config/upstream-watch/config.json { defaultProject }
+#   EVERGREEN_PROFILE (absolute project.json path)
+#   EVERGREEN_PROJECT (project directory name)
+#   ~/.config/evergreen/config.json { defaultProject }
 #
 # A profile is machine-local, absolute, owned by the current user, and not
 # writable by group/other (mode & 022 == 0). Invalid profiles fail closed.
@@ -13,16 +13,16 @@
 set -u
 
 UW_TOOL_ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-UW_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/upstream-watch"
+UW_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/evergreen"
 
 uw_fail() {
-  printf 'upstream-watch: %s\n' "$*" >&2
+  printf 'evergreen: %s\n' "$*" >&2
   exit 2
 }
 
 uw_profile_path() {
-  local profile="${UPSTREAM_WATCH_PROFILE:-}"
-  local project="${UPSTREAM_WATCH_PROJECT:-}"
+  local profile="${EVERGREEN_PROFILE:-}"
+  local project="${EVERGREEN_PROJECT:-}"
   local default_cfg="$UW_CONFIG_HOME/config.json"
 
   if [[ -n "$profile" ]]; then
@@ -32,7 +32,7 @@ uw_profile_path() {
   if [[ -z "$project" && -f "$default_cfg" ]]; then
     project="$(jq -r '.defaultProject // empty' "$default_cfg" 2>/dev/null || true)"
   fi
-  [[ -n "$project" ]] || uw_fail 'no project selected; use --project, UPSTREAM_WATCH_PROJECT, or config.json defaultProject'
+  [[ -n "$project" ]] || uw_fail 'no project selected; use --project, EVERGREEN_PROJECT, or config.json defaultProject'
   printf '%s\n' "$UW_CONFIG_HOME/projects/$project/project.json"
 }
 
@@ -52,8 +52,8 @@ uw_validate_profile() {
 }
 
 uw_load_profile() {
-  : "${UPSTREAM_WATCH_PROFILE:=}"
-  : "${UPSTREAM_WATCH_PROJECT:=}"
+  : "${EVERGREEN_PROFILE:=}"
+  : "${EVERGREEN_PROJECT:=}"
 
   UW_PROFILE_JSON="$(uw_profile_path)"
   UW_PROFILE_JSON="$(uw_validate_profile "$UW_PROFILE_JSON")"
@@ -94,7 +94,7 @@ uw_cfg() {
 uw_git_remote() { uw_cfg '.git.remote // "origin"'; }
 uw_git_base() { uw_cfg '.git.baseBranch // "main"'; }
 uw_base_ref() { printf '%s/%s' "$(uw_git_remote)" "$(uw_git_base)"; }
-uw_branch_prefix() { uw_cfg '.git.branchPrefix // "upstream-watch/"'; }
+uw_branch_prefix() { uw_cfg '.git.branchPrefix // "evergreen/"'; }
 
 uw_ensure_runtime() {
   mkdir -p "$UW_RUNTIME_ROOT" "$UW_REPORTS" "$UW_LOGS" "$UW_PARTIALS" \

@@ -35,7 +35,7 @@ printf '%s\n' "$OUT" >> "$LOG"
 
 if ! printf '%s' "$OUT" | jq -e . >/dev/null 2>&1; then
   log "ERROR: 网页巡检未返回有效 JSON（python rc=${PY_RC}）"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 网页巡检异常" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "evergreen"') 网页巡检异常" \
     --body "检查器崩溃或无输出（rc=${PY_RC}），见日志" --sound request || true
   exit 1
 fi
@@ -47,12 +47,12 @@ log "网页巡检：checked=$CHECKED changed=$CHANGED errors=$ERRORS"
 
 if (( CHANGED > 0 )); then
   NAMES="$(printf '%s' "$OUT" | jq -r '.changed[].name' | paste -sd '、' -)"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 网页变化" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "evergreen"') 网页变化" \
     --body "$NAMES" --sound request || true
 fi
 if (( ERRORS > 0 )); then
   BODY="$(printf '%s' "$OUT" | jq -r '.errors[] | .name + ": " + .error' | head -3 | paste -sd '；' -)"
-  bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "upstream-watch"') 网页巡检失败" \
+  bash "$UW_TOOL_ROOT/bin/notify.sh" "$(uw_cfg '.notifications.titlePrefix // "evergreen"') 网页巡检失败" \
     --body "$BODY" --sound request || true
   exit 1
 fi

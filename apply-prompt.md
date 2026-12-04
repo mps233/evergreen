@@ -11,7 +11,7 @@
 - 只在隔离 worktree 里改代码：使用本轮批次信息里的 worktree 路径。
 - 绝不修改 `/Users/miaopasi/La-pluma` 主工作区。
 - 分支名：使用本轮批次信息里的分支名（带时间戳），每个批次一个分支。
-- 只推 `origin` 的 `upstream-watch/*` 分支。禁止 force push、`git merge`、`git push origin main`。
+- 只推 `origin` 的 `evergreen/*` 分支。禁止 force push、`git merge`、`git push origin main`。
 - 禁止 `git fetch`、`git pull`、`git rebase`、`git reset`。
 - 不运行 `maa`、`adb`、`scrcpy`，不触发真实设备/账号副作用。
 - 不改 `.github/`、`data/`、`go/build/`、`.env*`、`go/Dockerfile`、`docker-compose.yml`。
@@ -63,7 +63,7 @@
      ```json
      {
        "batch": "<batch>",
-       "branch": "upstream-watch/<本轮分支后缀>",
+       "branch": "evergreen/<本轮分支后缀>",
        "targets": ["<target1>", "<target2>"],
        "versions": {"<target1>": "<new version>"},
        "commit": "<full sha>",

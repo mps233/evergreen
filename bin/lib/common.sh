@@ -3,7 +3,7 @@
 # Sourced, not executed. Does not change the caller's shell options.
 
 # Resolve the active project profile. The caller may pre-set UW_* (tests) or
-# UPSTREAM_WATCH_PROJECT / UPSTREAM_WATCH_PROFILE.
+# EVERGREEN_PROJECT / EVERGREEN_PROFILE.
 # The tool context defines uw_* helpers; source it when not already loaded.
 if ! declare -F uw_ensure_runtime >/dev/null 2>&1; then
   _common_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

@@ -24,8 +24,8 @@ from pathlib import Path
 
 def _profile_path() -> Path:
     """Resolve the profile the same way bin/lib/context.sh does."""
-    name = os.environ.get("UPSTREAM_WATCH_PROFILE") or os.environ.get("UPSTREAM_WATCH_PROJECT")
-    base = Path.home() / ".config" / "upstream-watch"
+    name = os.environ.get("EVERGREEN_PROFILE") or os.environ.get("EVERGREEN_PROJECT")
+    base = Path.home() / ".config" / "evergreen"
     if name:
         candidate = Path(name)
         if candidate.is_file():
@@ -36,7 +36,7 @@ def _profile_path() -> Path:
         default = json.loads(config.read_text(encoding="utf-8")).get("defaultProject")
         if default:
             return base / "projects" / default / "project.json"
-    raise SystemExit("no project profile selected (set UPSTREAM_WATCH_PROJECT or -p)")
+    raise SystemExit("no project profile selected (set EVERGREEN_PROJECT or -p)")
 
 
 PROFILE = Path(os.environ.get("UW_PROFILE_JSON") or _profile_path()).resolve()

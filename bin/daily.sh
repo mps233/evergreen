@@ -2,7 +2,7 @@
 # 每日流水线：巡检 → 自动分类 → 实施已有裁决 → 合并 baseBranch。
 # launchd 每天 09:07 调用。
 #
-# 需要你决定的条目由巡检 agent 在 Upstream Watch tab 直接问你；
+# 需要你决定的条目由巡检 agent 在 Evergreen tab 直接问你；
 # 你回复后 agent 写入 decisions.md，launchd 的 WatchPaths 会触发
 # apply-on-decision.sh 实施并合并。这里只处理每天开始时已经存在的 apply 行。
 set -euo pipefail
@@ -79,7 +79,7 @@ else
   echo "[$(date +%H:%M:%S)] autoApply=false，跳过自动分类" | tee -a "$LOG"
 fi
 
-# 需要决策的条目由巡检 agent 在 Upstream Watch tab 直接问；用户回复后
+# 需要决策的条目由巡检 agent 在 Evergreen tab 直接问；用户回复后
 # decisions.md 的修改会由 launchd WatchPaths 触发 apply-on-decision.sh。
 # 这里先消费本轮开始前已经存在的 apply 行。
 if [[ "$(jq -r '.autoApply // false' "$STATE")" == "true" ]]; then

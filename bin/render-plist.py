@@ -49,7 +49,7 @@ data = {
     "EnvironmentVariables": {
         "HOME": str(home),
         "PATH": f"/opt/homebrew/bin:/opt/homebrew/sbin:{home / '.local' / 'bin'}:/usr/local/go/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        "UPSTREAM_WATCH_PROJECT": profile["slug"],
+        "EVERGREEN_PROJECT": profile["slug"],
     },
     "StandardOutPath": str(_runtime_path(job_cfg.get("stdout"), runtime / "logs" / f"{job}-launchd.out.log")),
     "StandardErrorPath": str(_runtime_path(job_cfg.get("stderr"), runtime / "logs" / f"{job}-launchd.err.log")),

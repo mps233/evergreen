@@ -1,6 +1,6 @@
 'use strict';
 
-// Shared PreToolUse policy engine for the upstream-watch agents.
+// Shared PreToolUse policy engine for the evergreen agents.
 //
 // Design rules:
 // - Fail closed: parse errors, unknown tools, unknown flags and unreadable paths deny.
@@ -43,7 +43,7 @@ const APPLY_BRANCH = process.env.UW_APPLY_BRANCH || '';
 const GIT_CFG = (CONFIG && CONFIG.config.git) || {};
 const REMOTE = GIT_CFG.remote || 'origin';
 const BASE_BRANCH = REMOTE + '/' + (GIT_CFG.baseBranch || 'main');
-const BRANCH_PREFIX = GIT_CFG.branchPrefix || 'upstream-watch/';
+const BRANCH_PREFIX = GIT_CFG.branchPrefix || 'evergreen/';
 const BRANCH_RE = new RegExp(
   '^' + BRANCH_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[A-Za-z0-9._-]+$'
 );

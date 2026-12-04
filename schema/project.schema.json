@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "upstream-watch project profile",
+  "title": "evergreen project profile",
   "type": "object",
   "additionalProperties": true,
   "required": ["version", "slug", "projectRoot", "runtimeRoot", "git", "herdr", "launchd", "packageManagers", "ecosystems", "targets", "groups", "verify", "policy", "modules"],

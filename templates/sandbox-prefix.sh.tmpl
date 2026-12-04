@@ -97,7 +97,7 @@ case "${1:-}" in
     ;;
 esac
 
-PROFILE="$SBX_DIR/upstream-watch-$profile.sb"
+PROFILE="$SBX_DIR/evergreen-$profile.sb"
 [ -r "$PROFILE" ] || { echo "UW_SANDBOX_PROFILE_MISSING: $PROFILE" >&2; exit 126; }
 
 "$SANDBOX_EXEC" -D WT="$RUNTIME/worktrees" -D CACHE="$RUNTIME/cache" -D TMPBASE="$BASE" \

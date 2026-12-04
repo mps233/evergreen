@@ -9,15 +9,15 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const CONFIG_HOME = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'upstream-watch');
+const CONFIG_HOME = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'evergreen');
 
 function fail(message) {
-  throw new Error('upstream-watch: ' + message);
+  throw new Error('evergreen: ' + message);
 }
 
 function profilePath() {
-  if (process.env.UPSTREAM_WATCH_PROFILE) return process.env.UPSTREAM_WATCH_PROFILE;
-  let project = process.env.UPSTREAM_WATCH_PROJECT || '';
+  if (process.env.EVERGREEN_PROFILE) return process.env.EVERGREEN_PROFILE;
+  let project = process.env.EVERGREEN_PROJECT || '';
   const defaultCfg = path.join(CONFIG_HOME, 'config.json');
   if (!project && fs.existsSync(defaultCfg)) {
     try {

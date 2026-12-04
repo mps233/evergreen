@@ -44,8 +44,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ ${#ARGS[@]} -eq 0 ]]; then usage; exit 2; fi
-[[ -n "$PROJECT" ]] && export UPSTREAM_WATCH_PROJECT="$PROJECT"
-[[ -n "$PROFILE" ]] && export UPSTREAM_WATCH_PROFILE="$PROFILE"
+[[ -n "$PROJECT" ]] && export EVERGREEN_PROJECT="$PROJECT"
+[[ -n "$PROFILE" ]] && export EVERGREEN_PROFILE="$PROFILE"
 
 uw_load_profile
 
@@ -96,7 +96,7 @@ case "$CMD" in
     command -v git >/dev/null && ok "git $(git --version)" || bad "missing git"
     [[ -x /usr/bin/sandbox-exec ]] && ok "sandbox-exec available" || bad "missing sandbox-exec"
     command -v herdr >/dev/null && ok "herdr available" || note "herdr not found (watch/apply will fail)"
-    [[ "$UW_RUNTIME_ROOT" = "$UW_PROJECT_ROOT"/* ]] && note "runtimeRoot is inside the project; a standalone install should use ~/.local/state/upstream-watch/$UW_SLUG" || ok "runtime outside project"
+    [[ "$UW_RUNTIME_ROOT" = "$UW_PROJECT_ROOT"/* ]] && note "runtimeRoot is inside the project; a standalone install should use ~/.local/state/evergreen/$UW_SLUG" || ok "runtime outside project"
     [[ -d "$UW_RUNTIME_ROOT" ]] && ok "runtime exists: $UW_RUNTIME_ROOT" || note "runtime not created yet: $UW_RUNTIME_ROOT"
     [[ $fail -eq 0 ]] && exit 0 || exit 1
     ;;
@@ -119,7 +119,7 @@ case "$CMD" in
     exec "$TOOL_ROOT/bin/pending.sh" "${ARGS[@]:1}"
     ;;
   version)
-    printf 'upstream-watch 0.2.0\n'
+    printf 'evergreen 0.2.0\n'
     ;;
   help|-h|--help)
     usage

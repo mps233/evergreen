@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Web page monitoring for upstream-watch.
+"""Web page monitoring for evergreen.
 
 Sources live in <runtime>/web-sources.json; state and reports live beside them.
 The fetcher is read-only, blocks private/loopback addresses (SSRF), follows at
@@ -35,7 +35,7 @@ from pathlib import Path
 MAX_BYTES = 2 * 1024 * 1024
 MAX_REDIRECTS = 5
 TIMEOUT = 20
-UA = "upstream-watch-web/0.1 (local monitor)"
+UA = "evergreen-web/0.1 (local monitor)"
 ALLOW_PRIVATE = os.environ.get("UW_WEB_ALLOW_PRIVATE") == "1"
 # Surge/Clash fake-IP mode maps public names into 198.18.0.0/15. Allow that
 # mapping only for hostnames (never for literal IPs) unless explicitly disabled.
@@ -44,8 +44,8 @@ FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 
 
 def _profile_path() -> Path:
-    name = os.environ.get("UPSTREAM_WATCH_PROFILE") or os.environ.get("UPSTREAM_WATCH_PROJECT")
-    base = Path.home() / ".config" / "upstream-watch"
+    name = os.environ.get("EVERGREEN_PROFILE") or os.environ.get("EVERGREEN_PROJECT")
+    base = Path.home() / ".config" / "evergreen"
     if name:
         candidate = Path(name)
         if candidate.is_file():

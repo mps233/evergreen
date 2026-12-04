@@ -14,7 +14,7 @@ fi
 CHANNELS="$(uw_cfg '.notifications.channels // [] | join(" ")' 2>/dev/null || true)"
 want_channel() { [[ -z "$CHANNELS" || " $CHANNELS " == *" $1 "* ]]; }
 
-title="${1:-$(uw_cfg '.notifications.titlePrefix // "upstream-watch"' 2>/dev/null || echo upstream-watch)}"
+title="${1:-$(uw_cfg '.notifications.titlePrefix // "evergreen"' 2>/dev/null || echo evergreen)}"
 shift || true
 body=""
 sound="request"

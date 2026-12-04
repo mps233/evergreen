@@ -1,16 +1,16 @@
-# Upstream Watch
+# Evergreen
 
 独立的上游依赖与网页监控工具。它按项目 profile 运行，检查 npm / Go / GitHub 等上游变化，
 生成 Markdown 报告，并在授权后实施、验证、合并；也可以监控任意公网网页的内容变化。
 
-不绑定某个项目：仓库在 `~/Projects/upstream-watch`，项目配置在
-`~/.config/upstream-watch/projects/<slug>/project.json`，运行数据在
-`~/.local/state/upstream-watch/<slug>`。
+不绑定某个项目：仓库在 `~/Projects/evergreen`，项目配置在
+`~/.config/evergreen/projects/<slug>/project.json`，运行数据在
+`~/.local/state/evergreen/<slug>`。
 
 ## 快速开始
 
 ```bash
-cd ~/Projects/upstream-watch
+cd ~/Projects/evergreen
 
 bin/uw -p la-pluma status          # 当前状态、待办、调度、磁盘
 bin/uw -p la-pluma pending         # 待决定 / 待实施 / 待合并
@@ -18,7 +18,7 @@ bin/uw -p la-pluma dashboard       # 本地面板 http://127.0.0.1:8790/
 bin/uw -p la-pluma doctor          # profile、工具链、沙箱检查
 ```
 
-`-p` 可省略，默认读取 `~/.config/upstream-watch/config.json` 的 `defaultProject`。
+`-p` 可省略，默认读取 `~/.config/evergreen/config.json` 的 `defaultProject`。
 
 ## 面板
 
@@ -62,7 +62,7 @@ bin/uw -p la-pluma render           # 重新生成 sandbox/settings/launchd
 bin/uw -p la-pluma launchd install  # 安装/更新 launchd 任务
 ```
 
-直接运行 `bin/watch.sh` / `bin/daily.sh` 时，用 `UPSTREAM_WATCH_PROJECT=<slug>` 选择 profile；
+直接运行 `bin/watch.sh` / `bin/daily.sh` 时，用 `EVERGREEN_PROJECT=<slug>` 选择 profile；
 `bin/uw -p` 只对它自己分发的子命令生效。
 
 面板里的“立即巡检”会启动完整 watch，产生 agent 费用；会先弹出确认。

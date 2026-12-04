@@ -3,11 +3,11 @@
   "slug": "la-pluma",
   "displayName": "La Pluma",
   "projectRoot": "/path/to/your-project",
-  "runtimeRoot": "/path/to/state/upstream-watch/la-pluma",
+  "runtimeRoot": "/path/to/state/evergreen/la-pluma",
   "git": {
     "remote": "origin",
     "baseBranch": "main",
-    "branchPrefix": "upstream-watch/",
+    "branchPrefix": "evergreen/",
     "protectedPaths": [
       ".github/",
       "data/",
@@ -24,7 +24,7 @@
     "workspace": "La-pluma",
     "workspaceCreate": false,
     "tabs": {
-      "watch": "Upstream Watch",
+      "watch": "Evergreen",
       "apply": "Upstream Apply",
       "activity": "Arknights Activity",
       "research": "Tech Research"
@@ -40,9 +40,9 @@
     "closeUnusedPanes": false
   },
   "launchd": {
-    "labelPrefix": "com.mps233.upstream-watch.la-pluma",
+    "labelPrefix": "com.mps233.evergreen.la-pluma",
     "labelSuffixes": {
-      "watch": "upstream-watch",
+      "watch": "evergreen",
       "apply": "upstream-apply",
       "activity": "activity-watch",
       "research": "research-watch",

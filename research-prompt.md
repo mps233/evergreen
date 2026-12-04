@@ -8,8 +8,8 @@
 ## 硬性边界
 
 - **只读**。唯一允许的写操作：
-  - `.agents/upstream-watch/reports/research-YYYY-MM-DD.md`
-  - `.agents/upstream-watch/research-state.json`
+  - `.agents/evergreen/reports/research-YYYY-MM-DD.md`
+  - `.agents/evergreen/research-state.json`
 - 不修改 `client/`、`go/`、`docs/`、`DESIGN.md`、`README*` 下任何文件。
 - 不安装依赖，不运行 `npm install`、`go get`、`go mod tidy`。
 - 不触发 MAA/ADB/scrcpy，不写 `decisions.md`，不调用实施/合并脚本。

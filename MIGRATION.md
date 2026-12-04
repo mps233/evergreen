@@ -1,9 +1,9 @@
 # Standalone extraction — migration ledger
 
-Source tool: `/Users/miaopasi/La-pluma/.agents/upstream-watch` (nested git `dd79e394`).
-Target repo: `/Users/miaopasi/Projects/upstream-watch`.
-Machine profiles: `~/.config/upstream-watch/projects/<slug>/project.json`.
-Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover).
+Source tool: `/Users/miaopasi/La-pluma/.agents/evergreen` (nested git `dd79e394`).
+Target repo: `/Users/miaopasi/Projects/evergreen`.
+Machine profiles: `~/.config/evergreen/projects/<slug>/project.json`.
+Runtime: `~/.local/state/evergreen/<slug>` (staging now; live after cutover).
 
 ## Decisions (2026-11-27)
 
@@ -18,7 +18,7 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
 
 ## Status
 
-- [x] Phase 0 — baseline snapshot: `/Users/miaopasi/Backups/upstream-watch-migration-2026-11-27`
+- [x] Phase 0 — baseline snapshot: `/Users/miaopasi/Backups/evergreen-migration-2026-11-27`
 - [x] Phase 1 — standalone repo cloned from `dd79e394` (50 files, fsck clean)
 - [x] Phase 2 — config layer + guard refactor
   - [x] 2a read-only operator layer: `context`/`common`, `status`, `pending`, `decide`, `clean-decisions`, `gc` are profile/runtime driven; staging runtime seeded and tested.
@@ -33,11 +33,11 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
 - [x] Phase 4 — verify steps come from `verify.merge[]`; `facts.md` rendered per project and passed to agents; core prompts in `prompts/` with per-project appends loaded from the profile; legacy La Pluma copy preserved as `*.append.md`; md refs, settings and sandbox paths all point at `<runtime>/generated`.
 - [x] Phase 5 — La Pluma staging shadow rehearsal (2026-11-27)
   - staging single-group watch (`frontend-ui`) produced a real report and proposal; classify/pending flow worked.
-  - shadow clone `/tmp/upstream-watch-shadow/repo` + bare remote under the shadow runtime cache: recharts 3.11.1 → 3.11.2 applied, 9/9 checks, commit `6b73838`, merge commit `dae1d17`, 9/9 re-checks, pushed to the shadow remote. Live refs/state hashes unchanged.
+  - shadow clone `/tmp/evergreen-shadow/repo` + bare remote under the shadow runtime cache: recharts 3.11.1 → 3.11.2 applied, 9/9 checks, commit `6b73838`, merge commit `dae1d17`, 9/9 re-checks, pushed to the shadow remote. Live refs/state hashes unchanged.
   - rehearsal fixed: herdr SessionStart hook vs sandbox, provider auth vs `--setting-sources`, invalid two-arg seatbelt `subpath`, empty `env` prefix, unbound `sync-local-main` ROOT, missing agent profile/worktree env, first-prompt readiness.
 - [x] Phase 6 — launchd cutover (2026-11-27 22:13 +0800)
-  - new namespace `com.mps233.upstream-watch.la-pluma.*` installed and loaded (5 jobs).
-  - legacy `com.mps233.lapluma.*` booted out and persistently disabled, then **removed on 2026-11-27 at the user's request** together with `.agents/upstream-watch`.
+  - new namespace `com.mps233.evergreen.la-pluma.*` installed and loaded (5 jobs).
+  - legacy `com.mps233.lapluma.*` booted out and persistently disabled, then **removed on 2026-11-27 at the user's request** together with `.agents/evergreen`.
   - five legacy plists are archived under `<runtime>/legacy/launchd/`; old code remains in commit `dd79e394`.
   - automatic rollback is no longer available (`cutover.sh --rollback` refuses).
   - legacy watch agents closed; live profile uses `uw` / `uw-apply` prefixes.
@@ -48,7 +48,7 @@ Runtime: `~/.local/state/upstream-watch/<slug>` (staging now; live after cutover
 ## Current state (2026-11-28)
 
 Cutover completed 2026-11-27 22:13 +0800. The live profile `la-pluma` now runs from this
-standalone repo with runtime `~/.local/state/upstream-watch/la-pluma`; the five
-`com.mps233.upstream-watch.la-pluma.*` launchd jobs are loaded. The old in-project copy and
-`.agents/upstream-watch` were removed. Phase 7 acceptance runs 2026-11-28 → 2026-12-04;
+standalone repo with runtime `~/.local/state/evergreen/la-pluma`; the five
+`com.mps233.evergreen.la-pluma.*` launchd jobs are loaded. The old in-project copy and
+`.agents/evergreen` were removed. Phase 7 acceptance runs 2026-11-28 → 2026-12-04;
 the first live daily under the new scheduler is 2026-11-28 09:07.
