@@ -45,22 +45,26 @@ ensure() {
 uw_agent_available || { log "Rex 不可用"; exit 1; }
 
 if module_enabled watch; then
+  UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.watch // .herdr.tabs.watch')"
   ensure "$(uw_cfg .herdr.tabs.watch)" "$UW_GENERATED/settings/claude-settings.json" \
     --max-turns "$(uw_cfg '.budgets.watch.maxTurns // .herdr.watchMaxTurns // 45')" \
     --max-budget-usd "$(uw_cfg '.budgets.watch.maxBudgetUsd // .herdr.watchMaxBudgetUsd // 1.5')"
 fi
 if module_enabled activity; then
+  UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.activity // .herdr.tabs.activity')"
   ensure "$(uw_cfg .herdr.tabs.activity)" "$UW_GENERATED/settings/activity-settings.json" \
     --max-turns "$(uw_cfg '.budgets.activity.maxTurns // 80')" \
     --max-budget-usd "$(uw_cfg '.budgets.activity.maxBudgetUsd // 2')"
 fi
 if module_enabled research; then
+  UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.research // .herdr.tabs.research')"
   ensure "$(uw_cfg .herdr.tabs.research)" "$UW_GENERATED/settings/research-settings.json" \
     --max-turns "$(uw_cfg '.budgets.research.maxTurns // 60')" \
     --max-budget-usd "$(uw_cfg '.budgets.research.maxBudgetUsd // 2')"
 fi
 if module_enabled apply; then
   export CLAUDE_CODE_SHELL_PREFIX="$UW_GENERATED/sandbox/sandbox-prefix.sh" UPSTREAM_WATCH_PROJECT="$UW_SLUG" HERDR_ENV=0
+  UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.apply // .herdr.tabs.apply')"
   ensure "$(uw_cfg .herdr.tabs.apply)" "$UW_GENERATED/settings/apply-settings.json" \
     --strict-mcp-config --mcp-config "$UW_GENERATED/settings/apply-mcp.json" \
     --max-turns "$(uw_cfg '.budgets.apply.maxTurns // .herdr.applyMaxTurns // 150')" \

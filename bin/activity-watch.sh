@@ -54,6 +54,7 @@ MAX_TURNS="$(uw_cfg '.budgets.activity.maxTurns // 80')"
 MAX_BUDGET="$(uw_cfg '.budgets.activity.maxBudgetUsd // 2')"
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 TAB_LABEL="$(uw_cfg .herdr.tabs.activity)"
+export UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.activity // .herdr.tabs.activity')"
 AGENT="$(uw_cfg .herdr.agentPrefix)-activity"
 SETTINGS="$UW_GENERATED/settings/activity-settings.json"
 

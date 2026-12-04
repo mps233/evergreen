@@ -108,7 +108,7 @@ uw_rex_session_alive() {
 }
 
 # The shared session's label; every module is a window inside it.
-UW_REX_SESSION_LABEL="${UW_REX_SESSION_LABEL:-upstream-watch}"
+UW_REX_SESSION_LABEL="${UW_REX_SESSION_LABEL:-上游维护}"
 
 # uw_session_ensure <label> <cwd> [claude args...]
 # Prints the handle of the module's block, creating the shared session (and the
@@ -135,8 +135,14 @@ uw_session_ensure() {
     fi
   fi
 
+  local title="${UW_SESSION_TITLE:-$label}" wid_now
   bid="$(uw_rex_module_get "$slug" block_id)"
   if (( alive )) && uw_rex_block_alive "$bid"; then
+    # Keep the tab's display name in step with the profile.
+    if [[ "$title" != "$label" ]]; then
+      wid_now="$(uw_rex_module_get "$slug" window_id)"
+      [[ -n "$wid_now" ]] && "$UW_REX" window rename "$wid_now" "$title" >/dev/null 2>&1 || true
+    fi
     printf '%s|%s\n' "$sid" "$bid"
     return 0
   fi
@@ -146,14 +152,14 @@ uw_session_ensure() {
     "$UW_CLAUDE_BIN" "$@")
 
   if (( alive )); then
-    out="$("$UW_REX" window new "$label" -s "$sid" -c "$cwd" --focus=false --json -- "${cmd[@]}")" || {
+    out="$("$UW_REX" window new "$title" -s "$sid" -c "$cwd" --focus=false --json -- "${cmd[@]}")" || {
       printf 'session %s: window create failed: %s\n' "$label" "$out" >&2
       return 1
     }
     wid="$(printf '%s' "$out" | jq -r '.window_id // empty')"
     bid="$(printf '%s' "$out" | jq -r '.block_ids[0] // empty')"
   else
-    out="$("$UW_REX" new "$UW_REX_SESSION_LABEL" -c "$cwd" --window "$label" --json -- "${cmd[@]}")" || {
+    out="$("$UW_REX" new "$UW_REX_SESSION_LABEL" -c "$cwd" --window "$title" --json -- "${cmd[@]}")" || {
       printf 'session %s: create failed: %s\n' "$label" "$out" >&2
       return 1
     }

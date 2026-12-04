@@ -59,6 +59,7 @@ log "=== research watch ${TODAY}（focus=${FOCUS}，dry-run=${DRY_RUN}） ==="
 
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 TAB_LABEL="$(uw_cfg .herdr.tabs.research)"
+export UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.research // .herdr.tabs.research')"
 AGENT="$(uw_cfg .herdr.agentPrefix)-research"
 SETTINGS="$UW_GENERATED/settings/research-settings.json"
 

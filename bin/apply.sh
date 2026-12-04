@@ -269,6 +269,7 @@ LATEST_REPORT="$(ls -t "$WATCH_DIR"/reports/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9
 
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 APPLY_TAB="$(uw_cfg .herdr.tabs.apply)"
+export UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.apply // .herdr.tabs.apply')"
 CONCURRENCY="$(uw_cfg '.modules.apply.maxParallel // empty' 2>/dev/null || true)"
 [[ -n "$CONCURRENCY" ]] || CONCURRENCY="$(jq -r '.maxParallel // 4' "$STATE")"
 MAX_TURNS="$(uw_cfg '.budgets.apply.maxTurns // .herdr.applyMaxTurns // 150')"

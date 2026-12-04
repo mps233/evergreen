@@ -67,6 +67,7 @@ fi
 
 WORKSPACE_LABEL="$(uw_cfg .herdr.workspace)"
 TAB_LABEL="$(uw_cfg .herdr.tabs.watch)"
+export UW_SESSION_TITLE="$(uw_cfg '.herdr.tabTitles.watch // .herdr.tabs.watch')"
 SETTINGS="$UW_GENERATED/settings/claude-settings.json"
 
 GROUP_IDS=($(jq -r 'keys[]' "$GROUPS_FILE"))
